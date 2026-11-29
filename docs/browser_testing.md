@@ -32,9 +32,10 @@ bringing the current suite to **23 cases** (20 console and three readiness-only)
    retained table across modes, then an end-of-file run processing one of five requested
    events without adding a NORMAL ticket.
 3. **Review / cohort:** empty queue, two real synthetic alert tickets, explicit
-   disposition, blank-analyst rejection, keyboard correction selection, false-positive
-   save, cleared selection, another ticket's empty draft, confirmed-attack save without
-   a correction, filtered-empty state and an eligible Model Operations cohort.
+   disposition, missing-class and blank-analyst rejections, keyboard correction
+   selection, false-positive save, cleared selection, another ticket's empty draft,
+   confirmed-attack save without a correction, filtered-empty state and an eligible
+   Model Operations cohort.
 4. **Model Operations:** disabled retrain without feedback, three published protocol
    cards, proportional accuracy tracks, loaded local fonts and responsive geometry.
 

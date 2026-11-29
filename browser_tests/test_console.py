@@ -225,9 +225,11 @@ def test_review_validation_save_and_model_cohort(console):
     expect(pills.get_by_role("radio", name="NORMAL", exact=True)).to_be_disabled()
     disposition(page, "False positive")
     expect(pills.get_by_role("radio", name="NORMAL", exact=True)).to_be_enabled()
+    # No class is preselected, so a false positive cannot be saved as NORMAL by default.
+    expect(pills.locator('[role="radio"][aria-checked="true"]')).to_have_count(0)
     save.click()
     expect(
-        page.get_by_text("Enter an analyst name before recording a review.", exact=True)
+        page.get_by_text("Choose a corrected class for the false-positive review.", exact=True)
     ).to_be_visible()
     settled(page)
     # The rejected save must update the form in place; a remount drops keyboard focus.
@@ -242,6 +244,16 @@ def test_review_validation_save_and_model_cohort(console):
         "aria-checked", "true"
     )
     select(page, "U2R", scope=pills)
+    save.click()
+    expect(
+        page.get_by_text("Enter an analyst name before recording a review.", exact=True)
+    ).to_be_visible()
+    settled(page)
+    expect(save).to_be_focused()
+    expect(pills.get_by_role("radio", name="U2R", exact=True)).to_have_attribute(
+        "aria-checked", "true"
+    )
+    assert rows(console, "SELECT COUNT(*) FROM reviews") == [(0,)]
     page.get_by_role("textbox", name="Analyst", exact=True).fill("browser-regression-analyst")
     page.get_by_role("textbox", name="Notes", exact=True).fill(
         "Synthetic UI regression; not real incident feedback."

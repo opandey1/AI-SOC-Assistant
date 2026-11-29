@@ -788,10 +788,11 @@ elif view == "Review queue":
                 # Disposition reruns immediately; draft fields are batched until Save.
                 with st.form(f"{review_key}_form", border=False):
                     with st.container(key="review_corrected_class"):
+                        # No default: a pick lost on a stale form must not save as NORMAL.
+                        # save_review rejects a false positive without a class.
                         st.pills(
                             "Corrected class",
                             CORRECTABLE_CLASSES,
-                            default="normal",
                             required=True,
                             key=f"{review_key}_corrected_class",
                             format_func=str.upper,

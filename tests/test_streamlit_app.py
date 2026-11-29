@@ -597,15 +597,41 @@ def test_review_no_selection_and_stale_row_do_not_render_form(app_workspace, rev
 def test_review_requires_explicit_disposition(app_workspace, review_tickets):
     app = _select_ticket(_review_app())
     assert app.radio[0].value is None
-    assert app.pills[0].disabled
+    assert app.pills[0].disabled and app.pills[0].value is None
     assert app.button[-1].disabled
     assert "Correction feeds weighted retraining" in app.radio[0].proto.captions[1]
     app.radio[0].set_value("false_positive")
     _select_ticket(app)
     _assert_clean(app, "false-positive draft")
     assert not app.pills[0].disabled
+    assert app.pills[0].value is None, "the corrected class must not default to NORMAL"
     assert not app.button[-1].disabled
     review_tickets.record_review.assert_not_called()
+
+
+def test_false_positive_requires_an_explicit_corrected_class(app_workspace, review_tickets):
+    app = _select_ticket(_review_app())
+    app.radio[0].set_value("false_positive")
+    _select_ticket(app)
+    app.main.text_input[0].set_value("alice")
+    app.text_area[0].set_value("Keep this draft")
+    app.button[-1].click()
+    _select_ticket(app)
+    _assert_clean(app, "false positive without a class")
+    assert app.error[0].value == "Choose a corrected class for the false-positive review."
+    assert app.text_area[0].value == "Keep this draft"
+    review_tickets.record_review.assert_not_called()
+    app.pills[0].set_value("probe")
+    app.button[-1].click()
+    _select_ticket(app)
+    _assert_clean(app, "false positive with a class")
+    review_tickets.record_review.assert_called_once_with(
+        7,
+        disposition="false_positive",
+        corrected_class="probe",
+        analyst_notes="Keep this draft",
+        reviewed_by="alice",
+    )
 
 
 @pytest.mark.parametrize("family", CORRECTABLE_CLASSES)
@@ -652,6 +678,7 @@ def test_review_blank_analyst_is_rejected_without_losing_notes(app_workspace, re
     app = _select_ticket(_review_app())
     app.radio[0].set_value("false_positive")
     _select_ticket(app)
+    app.pills[0].set_value("dos")
     app.main.text_input[0].set_value("  ")
     app.text_area[0].set_value("Keep this draft")
     app.button[-1].click()
