@@ -69,7 +69,9 @@ included in its commits.
 - **C1 - Ticket formatting:** template headings, sample ticket and tests are coordinated.
 - **C4 - Review controls:** native captioned disposition cards and coloured family pills,
   explicit choice/name validation, ticket-scoped drafts and safe queue resets. Since PR #7
-  a submitted review is attributed to the drafted ticket. Live Figma parity is unverified.
+  a submitted review is attributed to the drafted ticket. Since 29 November a false
+  positive needs an explicitly chosen corrected class; there is no NORMAL default. Live
+  Figma parity is unverified.
 - **C5 - Persistence caption:** states that only generated alert tickets are stored.
 - **D1 - JSON browser verification:** real normal/alert submissions, invalid input,
   rendered SHAP evidence and ticket download checked against an isolated database.
@@ -127,13 +129,14 @@ included in its commits.
      has to land before it.
    - So does a completed route for the live model's training inputs: recovered lineage
      or a reviewed replacement. Today's legacy artifact records none.
-2. **Corrected class:** the review form should require an explicit corrected class
-   instead of defaulting to NORMAL (owner decision, 28 November).
+2. **Confirmatory data (H1):** check which previously unused datasets have a defensible
+   mapping to the 41 inputs and five families and enough rare-class rows for protocol
+   §8.3, starting with a feasibility check.
 3. **Dependencies (E2, E9, E4, E5):** triage the 60 advisories (the Pillow set needs a
    Streamlit release that accepts Pillow 13; the LangChain set needs a stack migration),
    lock every installed package, scan the image and add a container smoke test.
 4. **Figma foundations (27-31)** when quota permits; recheck item 6.
-5. Remaining: G4/G5, F2-F4, C2/C3, D4 and H1-H3, by risk and benefit.
+5. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
 
 Profile pin and README publication (I1/I2) are unverified and must not be marked
 complete from this repository alone.
