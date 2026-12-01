@@ -8,10 +8,13 @@ text will not be edited, so this record holds its status from now on (see
 fixture and recipe identities (§9.3) starts only at the pilot; until then
 implementation and G2 can still change them. The offline checker merged in PR #15.
 G2's per-class weight budget ([ADR-002](g2_weight_caps.md)) changed the weight plan
-that protocol §3 and §8.2 describe, so the pilot waits for a reviewed protocol
-amendment (see [Implementation Progress](#implementation-progress)). Switching the
+that protocol §3 and §8.2 describe. [Amendment 1](e3_protocol_amendment_1.md) (in
+review) keeps G2 in force, requires the known-loss fixtures before the pilot, keeps
+criterion (b) binding and defers the pilot until a design under G2 can credibly reach
+its coverage (see [Implementation Progress](#implementation-progress)). Switching the
 rule on still requires the remaining fixtures, a pilot on the hold-out and a
-confirmatory run on new data (H1). Today's zero-tolerance gate stays in force.
+confirmatory run on new data (H1, deferred by the owner on 1 December). Today's
+zero-tolerance gate stays in force.
 **Date:** 26 November 2026 (measurements); 27 November 2026 (decisions and protocol)
 **Deciders:** repository owner; reviewed under `AGENT-PROTOCOL.md`
 
@@ -346,10 +349,35 @@ The approving review added two readings for the build:
   - This record does not change the approved design. A reviewed protocol amendment
     must reconcile §3, §8.2 and the coverage of (b) before the pilot, and H is not
     used before then.
+- **Protocol amendment 1** ([`e3_protocol_amendment_1.md`](e3_protocol_amendment_1.md),
+  1 December, in review) records the owner's decisions of that day:
+  - G2 stays in force for every pilot fit; no flip bypasses the weight plan, so each
+    flip size carries 2,835.47 in total.
+  - The §8.1 known-loss fixtures, with independently specified outcomes, must pass
+    before the pilot and never count toward (b).
+  - (b) stays binding: a qualifying miss blocks a pass, and fewer than four `harmful_B`
+    candidates means `inconclusive`.
+  - A rehearsal on development data must show credible coverage of (b) before H is
+    used, and the pilot's runner refuses to read H without a reviewed, current
+    rehearsal and fixture report. ADR-002's single-seed development runs make that
+    coverage appear unlikely for the frozen flips, so the pilot is deferred; this is
+    not a rehearsal result. The rehearsal's twice-the-cap margin is a proposal awaiting
+    the owner's approval.
+  - This record becomes the list of approved protocol documents: one owner-committed
+    line per document, with its path and SHA-256 (amendment A7). It will also hold
+    the owner's prerequisites line for the pilot (A6).
+- **H1** (the §8.3 dataset): the owner deferred it on 1 December, after the
+  [feasibility check](h1_feasibility.md).
 - **Still to build before the pilot:**
-  - the protocol amendment for G2 (above);
+  - review of amendment 1. The pilot then stays deferred unless a flip design within
+    G2 passes the rehearsal; none is proposed, and one would need a further amendment;
+  - once amendment 1 is merged, the owner's document lines for draft 8 (n=0; its file
+    is unchanged since PR #11) and amendment 1 (n=1);
+  - amendment 1's known-loss cases for check 3, isolated from the other checks, and
+    its row-identity U2R cases. Today's boundary fixtures derive their expected losses
+    from the checker's own metric function, so they do not meet its independence rule;
   - the §8.2 labelling-rule fixtures;
-  - the stage runner with its anchor check;
+  - the stage runner with its anchor and prerequisite checks;
   - the §9 evidence records and activation replay;
   - the registry's rule state.
 

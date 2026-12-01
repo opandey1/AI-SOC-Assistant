@@ -44,10 +44,13 @@ and G2 was decided and implemented on 28 November:
   will not change. The checker, runner, fixture and recipe identities it freezes are
   fixed only from the pilot, so the implementation and G2 can still change them. The
   offline checker for the new rule merged in PR #15; it changes no training, promotion
-  or registry code. G2 (below) changed the weight plan the protocol describes, so the
-  pilot waits for a reviewed protocol amendment. Switching the rule on still needs the
-  remaining fixtures, a pilot on a KDDTrain+ hold-out and a confirmatory run on new
-  data (H1).
+  or registry code. G2 (below) changed the weight plan the protocol describes.
+  [Amendment 1](e3_protocol_amendment_1.md) (in review) keeps G2 in force and defers
+  the one-time pilot until a design under G2 can credibly give criterion (b) its
+  coverage. The current label flips have not demonstrated that coverage, and it appears
+  unlikely. Switching the rule on still needs the remaining fixtures, a pilot on a
+  KDDTrain+ hold-out and a confirmatory run on new data (H1, deferred by the owner on
+  1 December).
 - **G2 — weight caps.** Decided and implemented on 28 November
   ([ADR-002](g2_weight_caps.md)). Governed retraining always oversamples, and each
   class's corrections carry at most 5% of that class's class-weighted training mass,
@@ -122,16 +125,22 @@ included in its commits.
 1. **Acceptance rule (E3):** the owner chose Option C in [ADR-001](e3_acceptance_rule.md),
    and the [protocol](e3_protocol.md) is approved.
    - The offline checker and its fixtures merged in PR #15.
-   - Next: a reviewed protocol amendment for G2's weight plan (§3, §8.2 and the
-     coverage of criterion (b)), then the stage-runner and replay fixtures, then the
-     hold-out pilot; switching on waits for a confirmatory dataset (H1).
+   - [Amendment 1](e3_protocol_amendment_1.md) (in review): G2 stays in force, the
+     known-loss fixtures must pass before the pilot, and a development-data rehearsal
+     must show credible coverage of criterion (b) before H is used. Coverage by the
+     current flips is not demonstrated and appears unlikely, so the pilot is deferred
+     until a design within G2 passes the rehearsal.
+   - Meanwhile: the independently specified known-loss and labelling-rule fixtures,
+     the stage runner with its prerequisite and anchor checks, the replay fixtures and
+     the live-model route below; switching on also waits for a confirmatory dataset
+     (H1).
    - The pilot can run only once, so any change to the hashed recipe or checker files
      has to land before it.
    - So does a completed route for the live model's training inputs: recovered lineage
      or a reviewed replacement. Today's legacy artifact records none.
-2. **Confirmatory data (H1):** check which previously unused datasets have a defensible
-   mapping to the 41 inputs and five families and enough rare-class rows for protocol
-   §8.3, starting with a feasibility check.
+2. **Confirmatory data (H1):** the [feasibility check](h1_feasibility.md) (PR #18)
+   found no dataset that meets protocol §8.3 as written. The owner deferred H1 on
+   1 December; rule v1 stays in force meanwhile.
 3. **Dependencies (E2, E9, E4, E5):** triage the 60 advisories (the Pillow set needs a
    Streamlit release that accepts Pillow 13; the LangChain set needs a stack migration),
    lock every installed package, scan the image and add a container smoke test.
