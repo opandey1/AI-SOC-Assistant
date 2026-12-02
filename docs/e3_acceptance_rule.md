@@ -8,10 +8,12 @@ text will not be edited, so this record holds its status from now on (see
 fixture and recipe identities (§9.3) starts only at the pilot; until then
 implementation and G2 can still change them. The offline checker merged in PR #15.
 G2's per-class weight budget ([ADR-002](g2_weight_caps.md)) changed the weight plan
-that protocol §3 and §8.2 describe. [Amendment 1](e3_protocol_amendment_1.md) (in
-review) keeps G2 in force, requires the known-loss fixtures before the pilot, keeps
+that protocol §3 and §8.2 describe. [Amendment 1](e3_protocol_amendment_1.md), merged
+in PR #19, keeps G2 in force, requires the known-loss fixtures before the pilot, keeps
 criterion (b) binding and defers the pilot until a design under G2 can credibly reach
-its coverage (see [Implementation Progress](#implementation-progress)). Switching the
+its coverage (see [Implementation Progress](#implementation-progress)). The approved
+protocol documents are listed under
+[Approved Protocol Documents](#approved-protocol-documents). Switching the
 rule on still requires the remaining fixtures, a pilot on the hold-out and a
 confirmatory run on new data (H1, deferred by the owner on 1 December). Today's
 zero-tolerance gate stays in force.
@@ -350,7 +352,8 @@ The approving review added two readings for the build:
     must reconcile §3, §8.2 and the coverage of (b) before the pilot, and H is not
     used before then.
 - **Protocol amendment 1** ([`e3_protocol_amendment_1.md`](e3_protocol_amendment_1.md),
-  1 December, in review) records the owner's decisions of that day:
+  1 December; Codex approved it at 18:45Z and the owner merged it in PR #19) records
+  the owner's decisions of that day:
   - G2 stays in force for every pilot fit; no flip bypasses the weight plan, so each
     flip size carries 2,835.47 in total.
   - The §8.1 known-loss fixtures, with independently specified outcomes, must pass
@@ -361,25 +364,42 @@ The approving review added two readings for the build:
     used, and the pilot's runner refuses to read H without a reviewed, current
     rehearsal and fixture report. ADR-002's single-seed development runs make that
     coverage appear unlikely for the frozen flips, so the pilot is deferred; this is
-    not a rehearsal result. The rehearsal's twice-the-cap margin is a proposal awaiting
-    the owner's approval.
-  - This record becomes the list of approved protocol documents: one owner-committed
-    line per document, with its path and SHA-256 (amendment A7). It will also hold
-    the owner's prerequisites line for the pilot (A6).
+    not a rehearsal result. On 2 December the owner approved the rehearsal's margin: a
+    candidate qualifies only with a mean loss of at least twice a cap.
+  - This record is the list of approved protocol documents: one owner-committed line
+    per document, with its path and SHA-256 (amendment A7; see
+    [Approved Protocol Documents](#approved-protocol-documents)). It will also hold the
+    owner's prerequisites line for the pilot (A6).
 - **H1** (the §8.3 dataset): the owner deferred it on 1 December, after the
   [feasibility check](h1_feasibility.md).
+- **Known-loss fixtures** (amendment A3): `tests/test_acceptance_v2_known_loss.py`
+  (2 December, in review) adds the check-3 cases, isolated from the other checks, and
+  the row-identity U2R cases for check 6. Their expected changes come from exact
+  confusion-count formulas in the test, not from the checker. The older boundary
+  fixtures in `tests/test_acceptance_v2.py` stay, but they derive their losses from the
+  checker's own metric function, so they do not count as A3's cases.
 - **Still to build before the pilot:**
-  - review of amendment 1. The pilot then stays deferred unless a flip design within
-    G2 passes the rehearsal; none is proposed, and one would need a further amendment;
-  - once amendment 1 is merged, the owner's document lines for draft 8 (n=0; its file
-    is unchanged since PR #11) and amendment 1 (n=1);
-  - amendment 1's known-loss cases for check 3, isolated from the other checks, and
-    its row-identity U2R cases. Today's boundary fixtures derive their expected losses
-    from the checker's own metric function, so they do not meet its independence rule;
-  - the §8.2 labelling-rule fixtures;
+  - a flip design within G2 that passes the rehearsal. None is proposed, and one would
+    need a further amendment; until then the pilot stays deferred;
+  - the fixture manifest with its test-module digests, `fixtures_id` and the fixture
+    report (A3, A6);
+  - the §8.2 labelling-rule fixtures, with Target A's U2R rule by row identity;
   - the stage runner with its anchor and prerequisite checks;
   - the §9 evidence records and activation replay;
   - the registry's rule state.
+
+### Approved Protocol Documents
+
+The owner commits one line per approved protocol document (amendment A7). The runners
+and the activation replay read only these lines and ignore the rest of this record.
+
+```text
+E3 protocol document: n=0 path=docs/e3_protocol.md sha256=3812031f557e6a4e2e4a874da1bdf659b054dcae1b34278fd586ba383065aa8c
+E3 protocol document: n=1 path=docs/e3_protocol_amendment_1.md sha256=6f075a0f61ca74fd03edf0be3c509f2188ad861607dd7b2366172d5905b4fc53
+```
+
+Draft 8's bytes are unchanged since PR #11 (`99a7a4a`). Amendment 1's are the bytes
+merged in PR #19 (`6d26492`).
 
 ## Reproduce
 

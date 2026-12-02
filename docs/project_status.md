@@ -45,8 +45,8 @@ and G2 was decided and implemented on 28 November:
   fixed only from the pilot, so the implementation and G2 can still change them. The
   offline checker for the new rule merged in PR #15; it changes no training, promotion
   or registry code. G2 (below) changed the weight plan the protocol describes.
-  [Amendment 1](e3_protocol_amendment_1.md) (in review) keeps G2 in force and defers
-  the one-time pilot until a design under G2 can credibly give criterion (b) its
+  [Amendment 1](e3_protocol_amendment_1.md), merged in PR #19, keeps G2 in force and
+  defers the one-time pilot until a design under G2 can credibly give criterion (b) its
   coverage. The current label flips have not demonstrated that coverage, and it appears
   unlikely. Switching the rule on still needs the remaining fixtures, a pilot on a
   KDDTrain+ hold-out and a confirmatory run on new data (H1, deferred by the owner on
@@ -125,15 +125,17 @@ included in its commits.
 1. **Acceptance rule (E3):** the owner chose Option C in [ADR-001](e3_acceptance_rule.md),
    and the [protocol](e3_protocol.md) is approved.
    - The offline checker and its fixtures merged in PR #15.
-   - [Amendment 1](e3_protocol_amendment_1.md) (in review): G2 stays in force, the
+   - [Amendment 1](e3_protocol_amendment_1.md) (PR #19): G2 stays in force, the
      known-loss fixtures must pass before the pilot, and a development-data rehearsal
      must show credible coverage of criterion (b) before H is used. Coverage by the
      current flips is not demonstrated and appears unlikely, so the pilot is deferred
-     until a design within G2 passes the rehearsal.
-   - Meanwhile: the independently specified known-loss and labelling-rule fixtures,
-     the stage runner with its prerequisite and anchor checks, the replay fixtures and
-     the live-model route below; switching on also waits for a confirmatory dataset
-     (H1).
+     until a design within G2 passes the rehearsal. The owner approved the rehearsal's
+     twice-the-cap margin on 2 December.
+   - In review: the independently specified known-loss fixtures for check 3 and the
+     U2R row-identity cases.
+   - Meanwhile: the labelling-rule fixtures, the fixture manifest and report, the stage
+     runner with its prerequisite and anchor checks, the replay fixtures and the
+     live-model route below; switching on also waits for a confirmatory dataset (H1).
    - The pilot can run only once, so any change to the hashed recipe or checker files
      has to land before it.
    - So does a completed route for the live model's training inputs: recovered lineage
