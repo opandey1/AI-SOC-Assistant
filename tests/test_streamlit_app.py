@@ -25,7 +25,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -35,7 +37,7 @@ import pandas as pd
 
 from streamlit.testing.v1 import AppTest
 
-from src import ui
+from src import queue_health, ui
 from src.ingest import MODEL_INPUT_COLUMNS, NSL_KDD_COLUMNS, DatasetPaths
 from src.feedback import CORRECTABLE_CLASSES, FeedbackStore, TicketRecord
 from src.feedback_policy import build_cohort
@@ -51,6 +53,7 @@ TIMEOUT = 120
 
 WORKSPACES = ["Triage", "Review queue", "Model"]
 INPUT_MODES = ["Dataset row", "JSON record", "Live replay"]
+QUEUE_NOW = datetime(2026, 12, 4, 18, 0, 0, tzinfo=timezone.utc)
 
 _CATEGORICAL = {"protocol_type": "tcp", "service": "http", "flag": "SF"}
 
@@ -516,6 +519,8 @@ def isolated_review_store(monkeypatch):
     store.review_snapshot.return_value = []
     store.list_tickets.return_value = []
     monkeypatch.setattr("src.feedback.FeedbackStore", lambda _path: store)
+    empty_queue = queue_health.compute_queue_health((), (), now=QUEUE_NOW)
+    monkeypatch.setattr("src.queue_health.read_queue_health", Mock(return_value=empty_queue))
     return store
 
 
@@ -886,6 +891,155 @@ def test_cohort_minimum_is_reflected_in_model_action(app_workspace, isolated_rev
     app.segmented_control[0].set_value("Model").run()
     _assert_clean(app, "cohort policy")
     assert app.button(key="retrain_model").disabled is (count < 5)
+
+
+def _queue_panel(app: AppTest):
+    # AppTest lists an expander that has an icon under ``status``.
+    return next(block for block in (*app.expander, *app.status) if block.label == "Queue health")
+
+
+def _open_queue_panel(app: AppTest):
+    """Open the panel as the browser does: its keyed state becomes True for the next run."""
+
+    app.session_state["queue_health"] = True
+    app.run()
+    _assert_clean(app, "open queue health")
+    return _queue_panel(app)
+
+
+def test_closed_queue_panel_never_reads_the_store(
+    app_workspace, isolated_review_store, monkeypatch
+):
+    reader = Mock(return_value=queue_health.compute_queue_health((), (), now=QUEUE_NOW))
+    monkeypatch.setattr("src.queue_health.read_queue_health", reader)
+    app = _run()
+    app.segmented_control[0].set_value("Model").run()
+    app.run()
+    _assert_clean(app, "closed queue health")
+    closed = _queue_panel(app)
+    assert not closed.get("html") and not closed.caption, "a closed panel renders nothing"
+    reader.assert_not_called()
+
+    panel = _open_queue_panel(app)
+    reader.assert_called_once()
+    assert "No unreviewed tickets." in [caption.value for caption in panel.caption]
+
+
+def test_queue_health_panel_reads_the_selected_database(app_workspace, monkeypatch):
+    database = app_workspace / "queue.db"
+    FeedbackStore(database)
+
+    def stamp(**delta) -> str:
+        return (QUEUE_NOW - timedelta(**delta)).isoformat()
+
+    with closing(sqlite3.connect(database)) as connection:
+        for ticket_id, created_at, family, reason in (
+            (1, stamp(hours=2), "dos", "both"),
+            (2, stamp(days=3), "dos", "both"),
+            (3, stamp(minutes=5), "probe", "random_forest"),
+            (4, stamp(hours=6), "r2l", "isolation_forest"),
+        ):
+            connection.execute(
+                """
+                INSERT INTO tickets (
+                    id, event_id, observed_at, created_at, source, source_ip,
+                    predicted_class, rf_confidence, fused_confidence, alert_reason,
+                    raw_record_json, evidence_json, ticket_text, model_version
+                ) VALUES (?, ?, ?, ?, 'test-only', '192.0.2.7', ?, 0.9, 0.9, ?, '{}', '{}',
+                          'Test-only ticket', 'test-model')
+                """,
+                (ticket_id, f"event-{ticket_id}", created_at, created_at, family, reason),
+            )
+        connection.execute(
+            "INSERT INTO reviews (ticket_id, disposition, reviewed_by, created_at) "
+            "VALUES (4, 'needs_investigation', 'test-analyst', ?)",
+            (stamp(hours=5),),
+        )
+        connection.commit()
+    read = queue_health.read_queue_health
+    monkeypatch.setattr(
+        "src.queue_health.read_queue_health", lambda path: read(path, now=QUEUE_NOW)
+    )
+
+    app = _run()
+    app.sidebar.text_input[0].set_value(str(database)).run()
+    app.segmented_control[0].set_value("Model").run()
+    _assert_clean(app, "queue health")
+    panel = _open_queue_panel(app)
+    tiles = " ".join(element.proto.body for element in panel.get("html"))
+    # Unreviewed ages 300, 7200 and 259200 seconds; one review an hour after its ticket.
+    assert "oldest 3d 00h" in tiles
+    assert ">2h 00m<" in tiles
+    assert "median wait; 90th percentile 1h 00m" in tiles
+    assert "latest disposition; oldest 6h 00m" in tiles
+    assert panel.dataframe[0].value.to_dict("records") == [
+        {
+            "Predicted class": "dos",
+            "Alert reason": "both",
+            "Unreviewed": 2,
+            "Median age": "2h 00m",
+            "Oldest": "3d 00h",
+        },
+        {
+            "Predicted class": "probe",
+            "Alert reason": "random_forest",
+            "Unreviewed": 1,
+            "Median age": "5m 00s",
+            "Oldest": "5m 00s",
+        },
+    ]
+    assert any("at 2026-12-04T18:00:00+00:00" in caption.value for caption in panel.caption)
+
+
+@pytest.mark.parametrize(
+    "error, shown",
+    [
+        (None, "No unreviewed tickets."),
+        (FileNotFoundError("absent"), "No review database yet"),
+        (sqlite3.OperationalError("secret-detail"), "Queue health could not be read"),
+    ],
+)
+def test_queue_health_panel_states_are_contained(
+    app_workspace, isolated_review_store, monkeypatch, caplog, error, shown
+):
+    if error is not None:
+        monkeypatch.setattr("src.queue_health.read_queue_health", Mock(side_effect=error))
+    app = _run()
+    app.segmented_control[0].set_value("Model").run()
+    _assert_clean(app, "queue health state")
+    panel = _open_queue_panel(app)
+    messages = [element.value for element in (*panel.caption, *panel.warning)]
+    assert any(shown in message for message in messages)
+    assert not panel.dataframe
+    assert "secret-detail" not in " ".join(messages) + caplog.text
+
+
+def test_queue_health_panel_counts_tickets_it_cannot_time(
+    app_workspace, isolated_review_store, monkeypatch
+):
+    health = queue_health.compute_queue_health(
+        [
+            (1, "not a time", "dos", "both"),
+            (2, (QUEUE_NOW - timedelta(minutes=1)).isoformat(), "dos", "both"),
+        ],
+        [],
+        now=QUEUE_NOW,
+    )
+    monkeypatch.setattr("src.queue_health.read_queue_health", Mock(return_value=health))
+    app = _run()
+    app.segmented_control[0].set_value("Model").run()
+    _assert_clean(app, "untimed queue health")
+    panel = _open_queue_panel(app)
+    assert any("out of order: 1 unreviewed." in caption.value for caption in panel.caption)
+    assert panel.dataframe[0].value.to_dict("records") == [
+        {
+            "Predicted class": "dos",
+            "Alert reason": "both",
+            "Unreviewed": 2,
+            "Median age": "1m 00s",
+            "Oldest": "1m 00s",
+        }
+    ]
 
 
 @pytest.fixture
