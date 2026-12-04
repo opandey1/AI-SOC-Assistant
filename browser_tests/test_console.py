@@ -321,3 +321,38 @@ def test_model_protocol_layout_fonts_and_disabled_retrain(console):
     layout(console, "model-protocols")
     console.screenshot("protocol-panel", ".st-key-evaluation_protocols")
     assert rows(console, "SELECT COUNT(*) FROM reviews") == [(0,)]
+
+
+def queue_tile(page, panel, label):
+    # The inner locator is matched inside each tile, so it starts from the page.
+    return panel.locator(".soc-tile").filter(
+        has=page.locator(".soc-tile-label", has_text=re.compile(rf"^{re.escape(label)}$"))
+    )
+
+
+def test_queue_health_opens_on_demand_without_writing(console):
+    page = console.page
+    expect(page.get_by_role("spinbutton", name="Test row", exact=True)).to_be_visible()
+    analyze(page, alert=True)
+    analyze(page, alert=True)
+    assert rows(console, "SELECT COUNT(*) FROM tickets") == [(2,)]
+    select(page, "Model")
+    expect(page.get_by_role("heading", name="Model operations", exact=True)).to_be_visible()
+    panel = page.locator('[data-testid="stExpander"]').filter(has_text="Queue health")
+    expect(panel).to_have_count(1)
+    settled(page)
+    # Closed, the panel neither reads the store nor renders figures.
+    expect(panel.locator(".soc-tile")).to_have_count(0)
+    panel.get_by_text("Queue health", exact=True).click()
+    expect(panel.locator(".soc-tile")).to_have_count(4)
+    for label, value in (
+        ("UNREVIEWED", "2"),
+        ("NEEDS INVESTIGATION", "0"),
+        ("FIRST REVIEW", "n/a"),
+    ):
+        expect(queue_tile(page, panel, label).locator(".soc-tile-value")).to_have_text(value)
+    expect(panel.locator('[data-testid="stDataFrame"]')).to_have_count(1)
+    layout(console, "model-queue-health")
+    console.screenshot("queue-health", '[data-testid="stExpander"]:has-text("Queue health")')
+    assert rows(console, "SELECT COUNT(*) FROM tickets") == [(2,)]
+    assert rows(console, "SELECT COUNT(*) FROM reviews") == [(0,)]

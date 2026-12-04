@@ -150,6 +150,15 @@ name; only false-positive corrections feed retraining. Names remain free-text
 attribution, not authentication. See the [implementation and verification record](docs/review_queue_ui.md)
 for state-isolation checks, four-width browser evidence and executed commands.
 
+The Model page's **Queue health** panel shows unreviewed tickets by predicted class
+and alert reason with their median and oldest ages, the median and 90th-percentile
+wait for a first review, and tickets whose latest disposition is `needs_investigation`.
+It reads the store only while the panel is open, through its own read-only connection
+(the console itself still opens the store to record reviews), and shows no label-based
+rates. `python -m src.queue_health` prints the same figures without writing (`--json`
+for machine-readable output). This is Phase 0 of the
+[triage assessment design](docs/triage_assessment_design.md).
+
 ### Live event ingestion
 
 Replay test connections one event at a time with a visible delay:
@@ -391,6 +400,7 @@ src/
   model_registry.py     candidate bundles, promotion, rollback and selection history
   governance_errors.py  reason codes for actionable retraining and registry failures
   pipeline.py     runnable command-line pipeline
+  queue_health.py read-only review-queue counts and aging
   retrain.py      analyst-feedback Random Forest update
   runtime.py      shared single-connection analysis runtime
   streaming.py    delayed replay plus Kafka consumer/publisher

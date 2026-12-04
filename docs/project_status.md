@@ -131,8 +131,8 @@ included in its commits.
      current flips is not demonstrated and appears unlikely, so the pilot is deferred
      until a design within G2 passes the rehearsal. The owner approved the rehearsal's
      twice-the-cap margin on 2 December.
-   - In review: the independently specified known-loss fixtures for check 3 and the
-     U2R row-identity cases.
+   - The independently specified known-loss fixtures for check 3 and the U2R
+     row-identity cases merged in PR #20.
    - Meanwhile: the labelling-rule fixtures, the fixture manifest and report, the stage
      runner with its prerequisite and anchor checks, the replay fixtures and the
      live-model route below; switching on also waits for a confirmatory dataset (H1).
@@ -143,11 +143,15 @@ included in its commits.
 2. **Confirmatory data (H1):** the [feasibility check](h1_feasibility.md) (PR #18)
    found no dataset that meets protocol §8.3 as written. The owner deferred H1 on
    1 December; rule v1 stays in force meanwhile.
-3. **Dependencies (E2, E9, E4, E5):** triage the 60 advisories (the Pillow set needs a
+3. **Triage assessment (J1):** the [design](triage_assessment_design.md) merged in
+   PR #21. In review: Phase 0, read-only queue counts and aging on the Model page and
+   `python -m src.queue_health`. Phase 1 waits for the owner's D2 settings; Phase 2 also
+   needs the explicit-class provenance change (D8) and an evaluator boundary (D9).
+4. **Dependencies (E2, E9, E4, E5):** triage the 60 advisories (the Pillow set needs a
    Streamlit release that accepts Pillow 13; the LangChain set needs a stack migration),
    lock every installed package, scan the image and add a container smoke test.
-4. **Figma foundations (27-31)** when quota permits; recheck item 6.
-5. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
+5. **Figma foundations (27-31)** when quota permits; recheck item 6.
+6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
 
 Profile pin and README publication (I1/I2) are unverified and must not be marked
 complete from this repository alone.

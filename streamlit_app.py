@@ -22,6 +22,7 @@ from src.governance_errors import GovernanceError, GovernanceReason
 from src.ingest import MODEL_INPUT_COLUMNS, NSL_KDD_COLUMNS, load_nsl_kdd, resolve_dataset_paths
 from src.model_store import MODEL_ARTIFACT_FORMAT, load_model_artifact, runtime_from_artifact
 from src.model_registry import ModelRegistry
+from src.queue_health import format_duration, read_queue_health
 from src.retrain import MINIMUM_FEEDBACK_EXAMPLES
 from src.feedback_policy import (
     FEEDBACK_GOVERNANCE_VERSION,
@@ -249,6 +250,91 @@ def show_replay_feed(rows: list[dict[str, object]], requested: int) -> None:
             )
         },
     )
+
+
+def show_queue_health(database: str) -> None:
+    """Phase 0 queue counts and aging, read through a separate read-only connection."""
+
+    try:
+        health = read_queue_health(Path(database))
+    except FileNotFoundError:
+        st.caption("No review database yet, so there is no queue to measure.")
+        return
+    except (OSError, sqlite3.Error) as exc:
+        LOGGER.warning("queue_health_failed type=%s", type(exc).__name__)
+        st.warning(
+            "Queue health could not be read. Check the review database.",
+            icon=":material/warning:",
+        )
+        return
+    unreviewed, first = health.unreviewed, health.first_review
+    investigating = health.needs_investigation
+    st.caption(
+        f"Read-only counts and ages at {health.measured_at}, from ticket and review "
+        "timestamps in whole seconds. Medians and 90th percentiles are observed values. "
+        "No label-based rates are shown."
+    )
+    st.html(
+        ui.tile_row(
+            [
+                ui.tile(
+                    "UNREVIEWED",
+                    f"{unreviewed.count:,}",
+                    f"oldest {format_duration(unreviewed.maximum)}",
+                    color=ui.TOKENS["status-warn"],
+                ),
+                ui.tile(
+                    "UNREVIEWED AGE",
+                    format_duration(unreviewed.median),
+                    "median since ticket creation",
+                    small=True,
+                ),
+                ui.tile(
+                    "FIRST REVIEW",
+                    format_duration(first.median),
+                    f"median wait; 90th percentile {format_duration(first.p90)}",
+                    small=True,
+                ),
+                ui.tile(
+                    "NEEDS INVESTIGATION",
+                    f"{investigating.count:,}",
+                    f"latest disposition; oldest {format_duration(investigating.maximum)}",
+                    color=ui.TOKENS["status-info"],
+                ),
+            ]
+        )
+    )
+    if health.unreviewed_groups:
+        st.dataframe(
+            [
+                {
+                    "Predicted class": group.predicted_class,
+                    "Alert reason": group.alert_reason,
+                    "Unreviewed": group.age.count,
+                    "Median age": format_duration(group.age.median),
+                    "Oldest": format_duration(group.age.maximum),
+                }
+                for group in health.unreviewed_groups
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+    else:
+        st.caption("No unreviewed tickets.")
+    skipped = [
+        f"{figures.unmeasured} {name}"
+        for name, figures in (
+            ("unreviewed", unreviewed),
+            ("first-review", first),
+            ("needs-investigation", investigating),
+        )
+        if figures.unmeasured
+    ]
+    if skipped:
+        st.caption(
+            "Counted but left out of the times because a timestamp is unreadable or out "
+            f"of order: {', '.join(skipped)}."
+        )
 
 
 def reset_triage_result() -> None:
@@ -888,6 +974,13 @@ else:
                 mime="application/json",
                 icon=":material/download:",
             )
+
+        queue_panel = st.expander(
+            "Queue health", icon=":material/schedule:", key="queue_health", on_change="rerun"
+        )
+        if queue_panel.open:  # read the store only while an analyst has the panel open
+            with queue_panel:
+                show_queue_health(result_database)
 
         with st.container(key="model_split", gap=18):
             retrain_col, eval_col = st.columns([520, 850], gap="small")
