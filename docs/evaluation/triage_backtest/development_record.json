@@ -1,0 +1,884 @@
+{
+  "calibration": {
+    "rows": 10076,
+    "supported_rows": 10076,
+    "unsupported": {}
+  },
+  "claim": "Figures describe the reference detector's own alerts on these rows only, not the production detector's tickets. Every bound is nominal: it assumes independent observations.",
+  "development_arm": {
+    "cells": {
+      "both/rf_0.5_to_0.9/if_0.7_to_0.9": {
+        "attacks": 3,
+        "rows": 3
+      },
+      "both/rf_ge_0.9/if_0.7_to_0.9": {
+        "attacks": 2568,
+        "rows": 2568
+      },
+      "both/rf_ge_0.9/if_ge_0.9": {
+        "attacks": 10,
+        "rows": 10
+      },
+      "isolation_forest/rf_0.5_to_0.9/if_0.7_to_0.9": {
+        "attacks": 1,
+        "rows": 1
+      },
+      "isolation_forest/rf_lt_0.5/if_0.7_to_0.9": {
+        "attacks": 0,
+        "rows": 7
+      },
+      "none/rf_0.5_to_0.9/if_lt_0.7": {
+        "attacks": 0,
+        "rows": 1
+      },
+      "none/rf_lt_0.5/if_lt_0.7": {
+        "attacks": 3,
+        "rows": 5379
+      },
+      "random_forest/rf_0.5_to_0.9/if_lt_0.7": {
+        "attacks": 29,
+        "rows": 32
+      },
+      "random_forest/rf_ge_0.9/if_lt_0.7": {
+        "attacks": 2076,
+        "rows": 2076
+      }
+    },
+    "identities": {
+      "alerts_by_reason": {
+        "both": 2581,
+        "isolation_forest": 8,
+        "random_forest": 2108
+      },
+      "by_family": {
+        "dos": {
+          "assessed": 3628,
+          "called_likely_benign": {
+            "denominator": 3628,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.000825384726455208
+          },
+          "verdicts": {
+            "inconclusive": 8,
+            "likely_attack": 3620,
+            "likely_benign": 0
+          }
+        },
+        "normal": {
+          "assessed": 10,
+          "called_likely_benign": {
+            "denominator": 10,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "verdicts": {
+            "inconclusive": 10,
+            "likely_attack": 0,
+            "likely_benign": 0
+          }
+        },
+        "probe": {
+          "assessed": 974,
+          "called_likely_benign": {
+            "denominator": 974,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.003070975365048534
+          },
+          "verdicts": {
+            "inconclusive": 30,
+            "likely_attack": 944,
+            "likely_benign": 0
+          }
+        },
+        "r2l": {
+          "assessed": 83,
+          "called_likely_benign": {
+            "denominator": 83,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.03544956814588504
+          },
+          "verdicts": {
+            "inconclusive": 5,
+            "likely_attack": 78,
+            "likely_benign": 0
+          }
+        },
+        "u2r": {
+          "assessed": 2,
+          "called_likely_benign": {
+            "denominator": 2,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "verdicts": {
+            "inconclusive": 0,
+            "likely_attack": 2,
+            "likely_benign": 0
+          }
+        }
+      },
+      "by_reason": {
+        "both": {
+          "assessed": 2581,
+          "attack_clearance": {
+            "denominator": 2581,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.0011600133253589994
+          },
+          "coverage": {
+            "denominator": 2581,
+            "numerator": 2568,
+            "rate": 0.9949631925610228,
+            "status": "measured",
+            "upper_95": 0.9970182055251497
+          },
+          "escape_share": {
+            "denominator": 0,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "false_alarm_share": {
+            "denominator": 2568,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.0011658822424021557
+          },
+          "inconclusive_basis": {
+            "small_cell": 13
+          },
+          "verdicts": {
+            "inconclusive": 13,
+            "likely_attack": 2568,
+            "likely_benign": 0
+          }
+        },
+        "isolation_forest": {
+          "assessed": 8,
+          "attack_clearance": {
+            "denominator": 1,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "coverage": {
+            "denominator": 8,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "escape_share": {
+            "denominator": 0,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "false_alarm_share": {
+            "denominator": 0,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "inconclusive_basis": {
+            "small_cell": 8
+          },
+          "verdicts": {
+            "inconclusive": 8,
+            "likely_attack": 0,
+            "likely_benign": 0
+          }
+        },
+        "random_forest": {
+          "assessed": 2108,
+          "attack_clearance": {
+            "denominator": 2105,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.0014221385250147303
+          },
+          "coverage": {
+            "denominator": 2108,
+            "numerator": 2076,
+            "rate": 0.9848197343453511,
+            "status": "measured",
+            "upper_95": 0.9889277797879235
+          },
+          "escape_share": {
+            "denominator": 0,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "false_alarm_share": {
+            "denominator": 2076,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.001441990291742449
+          },
+          "inconclusive_basis": {
+            "small_cell": 32
+          },
+          "verdicts": {
+            "inconclusive": 32,
+            "likely_attack": 2076,
+            "likely_benign": 0
+          }
+        }
+      },
+      "detector_misses": {
+        "by_family": {
+          "probe": 3
+        },
+        "missed": {
+          "denominator": 4690,
+          "numerator": 3,
+          "rate": 0.0006396588486140725,
+          "status": "measured",
+          "upper_95": 0.0016523940015657915
+        }
+      },
+      "overall": {
+        "assessed": 4697,
+        "attack_clearance": {
+          "denominator": 4687,
+          "numerator": 0,
+          "rate": 0.0,
+          "status": "measured",
+          "upper_95": 0.0006389535107263756
+        },
+        "coverage": {
+          "denominator": 4697,
+          "numerator": 4644,
+          "rate": 0.9887162018309559,
+          "status": "measured",
+          "upper_95": 0.9911291698502004
+        },
+        "escape_share": {
+          "denominator": 0,
+          "numerator": 0,
+          "rate": null,
+          "status": "insufficient_evidence",
+          "upper_95": null
+        },
+        "false_alarm_share": {
+          "denominator": 4644,
+          "numerator": 0,
+          "rate": 0.0,
+          "status": "measured",
+          "upper_95": 0.0006448678389332755
+        },
+        "inconclusive_basis": {
+          "small_cell": 53
+        },
+        "verdicts": {
+          "inconclusive": 53,
+          "likely_attack": 4644,
+          "likely_benign": 0
+        }
+      },
+      "supported": 10077
+    },
+    "input_rows": 10077,
+    "mixed_label_identities": 0,
+    "rows": {
+      "alerts_by_reason": {
+        "both": 2581,
+        "isolation_forest": 8,
+        "random_forest": 2108
+      },
+      "by_family": {
+        "dos": {
+          "assessed": 3628,
+          "called_likely_benign": {
+            "denominator": 3628,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.000825384726455208
+          },
+          "verdicts": {
+            "inconclusive": 8,
+            "likely_attack": 3620,
+            "likely_benign": 0
+          }
+        },
+        "normal": {
+          "assessed": 10,
+          "called_likely_benign": {
+            "denominator": 10,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "verdicts": {
+            "inconclusive": 10,
+            "likely_attack": 0,
+            "likely_benign": 0
+          }
+        },
+        "probe": {
+          "assessed": 974,
+          "called_likely_benign": {
+            "denominator": 974,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.003070975365048534
+          },
+          "verdicts": {
+            "inconclusive": 30,
+            "likely_attack": 944,
+            "likely_benign": 0
+          }
+        },
+        "r2l": {
+          "assessed": 83,
+          "called_likely_benign": {
+            "denominator": 83,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.03544956814588504
+          },
+          "verdicts": {
+            "inconclusive": 5,
+            "likely_attack": 78,
+            "likely_benign": 0
+          }
+        },
+        "u2r": {
+          "assessed": 2,
+          "called_likely_benign": {
+            "denominator": 2,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "verdicts": {
+            "inconclusive": 0,
+            "likely_attack": 2,
+            "likely_benign": 0
+          }
+        }
+      },
+      "by_reason": {
+        "both": {
+          "assessed": 2581,
+          "attack_clearance": {
+            "denominator": 2581,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.0011600133253589994
+          },
+          "coverage": {
+            "denominator": 2581,
+            "numerator": 2568,
+            "rate": 0.9949631925610228,
+            "status": "measured",
+            "upper_95": 0.9970182055251497
+          },
+          "escape_share": {
+            "denominator": 0,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "false_alarm_share": {
+            "denominator": 2568,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.0011658822424021557
+          },
+          "inconclusive_basis": {
+            "small_cell": 13
+          },
+          "verdicts": {
+            "inconclusive": 13,
+            "likely_attack": 2568,
+            "likely_benign": 0
+          }
+        },
+        "isolation_forest": {
+          "assessed": 8,
+          "attack_clearance": {
+            "denominator": 1,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "coverage": {
+            "denominator": 8,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "escape_share": {
+            "denominator": 0,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "false_alarm_share": {
+            "denominator": 0,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "inconclusive_basis": {
+            "small_cell": 8
+          },
+          "verdicts": {
+            "inconclusive": 8,
+            "likely_attack": 0,
+            "likely_benign": 0
+          }
+        },
+        "random_forest": {
+          "assessed": 2108,
+          "attack_clearance": {
+            "denominator": 2105,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.0014221385250147303
+          },
+          "coverage": {
+            "denominator": 2108,
+            "numerator": 2076,
+            "rate": 0.9848197343453511,
+            "status": "measured",
+            "upper_95": 0.9889277797879235
+          },
+          "escape_share": {
+            "denominator": 0,
+            "numerator": 0,
+            "rate": null,
+            "status": "insufficient_evidence",
+            "upper_95": null
+          },
+          "false_alarm_share": {
+            "denominator": 2076,
+            "numerator": 0,
+            "rate": 0.0,
+            "status": "measured",
+            "upper_95": 0.001441990291742449
+          },
+          "inconclusive_basis": {
+            "small_cell": 32
+          },
+          "verdicts": {
+            "inconclusive": 32,
+            "likely_attack": 2076,
+            "likely_benign": 0
+          }
+        }
+      },
+      "detector_misses": {
+        "by_family": {
+          "probe": 3
+        },
+        "missed": {
+          "denominator": 4690,
+          "numerator": 3,
+          "rate": 0.0006396588486140725,
+          "status": "measured",
+          "upper_95": 0.0016523940015657915
+        }
+      },
+      "overall": {
+        "assessed": 4697,
+        "attack_clearance": {
+          "denominator": 4687,
+          "numerator": 0,
+          "rate": 0.0,
+          "status": "measured",
+          "upper_95": 0.0006389535107263756
+        },
+        "coverage": {
+          "denominator": 4697,
+          "numerator": 4644,
+          "rate": 0.9887162018309559,
+          "status": "measured",
+          "upper_95": 0.9911291698502004
+        },
+        "escape_share": {
+          "denominator": 0,
+          "numerator": 0,
+          "rate": null,
+          "status": "insufficient_evidence",
+          "upper_95": null
+        },
+        "false_alarm_share": {
+          "denominator": 4644,
+          "numerator": 0,
+          "rate": 0.0,
+          "status": "measured",
+          "upper_95": 0.0006448678389332755
+        },
+        "inconclusive_basis": {
+          "small_cell": 53
+        },
+        "verdicts": {
+          "inconclusive": 53,
+          "likely_attack": 4644,
+          "likely_benign": 0
+        }
+      },
+      "supported": 10077
+    },
+    "unhashable_supported_rows": 0,
+    "unsupported": {}
+  },
+  "development_ship_check": {
+    "checks": {
+      "identities.attack_clearance": {
+        "denominator": 4687,
+        "limit": 0.01,
+        "status": "pass",
+        "upper_95": 0.0006389535107263756
+      },
+      "identities.escape_share": {
+        "denominator": 0,
+        "limit": 0.02,
+        "status": "no_evidence",
+        "upper_95": null
+      },
+      "rows.attack_clearance": {
+        "denominator": 4687,
+        "limit": 0.01,
+        "status": "pass",
+        "upper_95": 0.0006389535107263756
+      },
+      "rows.escape_share": {
+        "denominator": 0,
+        "limit": 0.02,
+        "status": "no_evidence",
+        "upper_95": null
+      }
+    },
+    "passes": false
+  },
+  "implementation": {
+    "configuration": {
+      "assessor_version": "triage-assessor-v1",
+      "confidence": 0.95,
+      "half_seed": 20261204,
+      "if_band_edges": [
+        0.7,
+        0.9
+      ],
+      "isolation_threshold": 0.7,
+      "likely_attack_at_least_percent": 95,
+      "likely_benign_at_most_percent": 5,
+      "min_cell_rows": 50,
+      "min_denominator": 30,
+      "reference_seed": 42,
+      "reference_version": "triage-reference-v1",
+      "rf_band_edges": [
+        0.5,
+        0.9
+      ],
+      "schema": 1,
+      "ship_limits": {
+        "attack_clearance": 0.01,
+        "escape_share": 0.02
+      },
+      "split_seed": 20261128
+    },
+    "files": {
+      "scripts/backtest_triage.py": "681251f51e32adb711016d83b2330c8bfe493e7805c7a2f5ad639e9c58285dbd",
+      "src/acceptance_v2.py": "f5683cf1d0db339641bf4fee6f6e650551ff8f4b36e01f5b952c613df3cd14b7",
+      "src/ingest.py": "e39eae74df4ae9c480f63dd8ec8720e03b657e688fe3780fad837c1a75a8eaa4",
+      "src/model_store.py": "f4bac3efce5655a468fb5b9526dcc64fca6b2e9c0ca7870c38bc7127aa1364f3",
+      "src/preprocess.py": "4106853616ce2f759ae555171b2139cca05e2c74c3af7a168dc37eb3bac5b5c6",
+      "src/train.py": "7cc28747ddc1ecbb5e65458450b2173b3186236ad2d2c4f809485c5fd092f9ef",
+      "src/triage_assessor.py": "4fc03e66c9df4f66c95b501ea7ad23141752efcafc555ba3365b5300d9e04897"
+    },
+    "implementation_id": "4b7252e3d56e431705d9f1a1626518e14d56ee1ad7d883683c63f8e79f199b23",
+    "libraries": {
+      "imbalanced-learn": "0.12.4",
+      "joblib": "1.5.2",
+      "numpy": "1.26.4",
+      "pandas": "2.2.3",
+      "python": "3.10.12",
+      "scikit-learn": "1.5.2",
+      "scipy": "1.15.3"
+    }
+  },
+  "kind": "development",
+  "owner_decisions": {
+    "D1": "invariants I1-I8 as written, no per-ticket display in Phase 2 (5 December)",
+    "D2": "thresholds 95%/5%, at least 50 calibration rows, ship rule below (5 December)",
+    "D3": "history is context only in v1 (5 December)",
+    "D7": "phase order 0, 1, 2, 3 (5 December)"
+  },
+  "policy": {
+    "assessor_version": "triage-assessor-v1",
+    "cells": {
+      "both/rf_0.5_to_0.9/if_0.7_to_0.9": {
+        "attacks": 2,
+        "basis": "small_cell",
+        "rows": 3,
+        "verdict": "inconclusive"
+      },
+      "both/rf_ge_0.9/if_0.7_to_0.9": {
+        "attacks": 2595,
+        "basis": "cell_rate",
+        "rows": 2595,
+        "verdict": "likely_attack"
+      },
+      "both/rf_ge_0.9/if_ge_0.9": {
+        "attacks": 4,
+        "basis": "small_cell",
+        "rows": 4,
+        "verdict": "inconclusive"
+      },
+      "isolation_forest/rf_lt_0.5/if_0.7_to_0.9": {
+        "attacks": 0,
+        "basis": "small_cell",
+        "rows": 15,
+        "verdict": "inconclusive"
+      },
+      "none/rf_0.5_to_0.9/if_lt_0.7": {
+        "attacks": 2,
+        "basis": "reference_no_alert",
+        "rows": 3,
+        "verdict": "inconclusive"
+      },
+      "none/rf_lt_0.5/if_lt_0.7": {
+        "attacks": 5,
+        "basis": "reference_no_alert",
+        "rows": 5370,
+        "verdict": "inconclusive"
+      },
+      "random_forest/rf_0.5_to_0.9/if_lt_0.7": {
+        "attacks": 23,
+        "basis": "small_cell",
+        "rows": 27,
+        "verdict": "inconclusive"
+      },
+      "random_forest/rf_ge_0.9/if_lt_0.7": {
+        "attacks": 2058,
+        "basis": "cell_rate",
+        "rows": 2059,
+        "verdict": "likely_attack"
+      }
+    },
+    "if_band_edges": [
+      0.7,
+      0.9
+    ],
+    "likely_attack_at_least_percent": 95,
+    "likely_benign_at_most_percent": 5,
+    "min_cell_rows": 50,
+    "reference": {
+      "encoder_categories": {
+        "flag": [
+          "OTH",
+          "REJ",
+          "RSTO",
+          "RSTOS0",
+          "RSTR",
+          "S0",
+          "S1",
+          "S2",
+          "S3",
+          "SF",
+          "SH"
+        ],
+        "protocol_type": [
+          "icmp",
+          "tcp",
+          "udp"
+        ],
+        "service": [
+          "IRC",
+          "X11",
+          "Z39_50",
+          "aol",
+          "auth",
+          "bgp",
+          "courier",
+          "csnet_ns",
+          "ctf",
+          "daytime",
+          "discard",
+          "domain",
+          "domain_u",
+          "echo",
+          "eco_i",
+          "ecr_i",
+          "efs",
+          "exec",
+          "finger",
+          "ftp",
+          "ftp_data",
+          "gopher",
+          "harvest",
+          "hostnames",
+          "http",
+          "http_2784",
+          "http_443",
+          "http_8001",
+          "imap4",
+          "iso_tsap",
+          "klogin",
+          "kshell",
+          "ldap",
+          "link",
+          "login",
+          "mtp",
+          "name",
+          "netbios_dgm",
+          "netbios_ns",
+          "netbios_ssn",
+          "netstat",
+          "nnsp",
+          "nntp",
+          "ntp_u",
+          "other",
+          "pm_dump",
+          "pop_2",
+          "pop_3",
+          "printer",
+          "private",
+          "red_i",
+          "remote_job",
+          "rje",
+          "shell",
+          "smtp",
+          "sql_net",
+          "ssh",
+          "sunrpc",
+          "supdup",
+          "systat",
+          "telnet",
+          "tftp_u",
+          "tim_i",
+          "time",
+          "urh_i",
+          "urp_i",
+          "uucp",
+          "uucp_path",
+          "vmnet",
+          "whois"
+        ]
+      },
+      "feature_names_sha256": "7225f741d5a8dc90c87ffd246f1c0f327335684faea5d2e0ebadf8f911e0bdba",
+      "isolation_calibration": {
+        "maximum": 0.17337560915307404,
+        "minimum": -0.19663800091371914
+      },
+      "isolation_threshold": 0.7,
+      "model_version": "triage-reference-v1",
+      "scaler_sha256": "f23a46521c9703910162ac2060c2e4e8caceec996a0d30a516fd4edb5a441577",
+      "seed": 42,
+      "sha256": "4796e4e1cd607bb781f50992e8092c19f1ec6fef06e414542b833695249d185d",
+      "train_id": "70fa2f9fed2cdc6457e96c8a31c20d84bde78448a08f7c6ba61c34cd144980b0"
+    },
+    "rf_band_edges": [
+      0.5,
+      0.9
+    ]
+  },
+  "policy_sha256": "1966c09104933918463c2d851eea371661208425cc0a396b0bcd2f722d5a11dc",
+  "record_id": "61760ca4ca731dd186369022fc5f49043ceb586565fdde38bb7e253d5348c5d7",
+  "schema": 1,
+  "ship_rule": {
+    "arms": [
+      "development evaluation half",
+      "binding shift arm"
+    ],
+    "blocking": "a failed bound or no evidence on either arm blocks shipping",
+    "bound": "one-sided 95% Clopper-Pearson upper bound",
+    "levels": [
+      "rows",
+      "identities"
+    ],
+    "limits": {
+      "attack_clearance": 0.01,
+      "escape_share": 0.02
+    },
+    "min_denominator": 30
+  },
+  "split": {
+    "calibration": {
+      "groups": 10076,
+      "mixed_label_groups": 0,
+      "row_counts": {
+        "dos": 3720,
+        "normal": 5387,
+        "probe": 887,
+        "r2l": 76,
+        "u2r": 6
+      },
+      "rows": 10076
+    },
+    "check_rows": 20156,
+    "development_rows": 100778,
+    "dropped_equal_to_fit": {
+      "row_counts": {
+        "normal": 1,
+        "probe": 1,
+        "u2r": 1
+      },
+      "rows": 3
+    },
+    "dropped_unhashable": 0,
+    "evaluation": {
+      "groups": 10077,
+      "mixed_label_groups": 0,
+      "row_counts": {
+        "dos": 3628,
+        "normal": 5387,
+        "probe": 977,
+        "r2l": 83,
+        "u2r": 2
+      },
+      "rows": 10077
+    },
+    "fit_counts": {
+      "dos": 29393,
+      "normal": 43099,
+      "probe": 7460,
+      "r2l": 637,
+      "u2r": 33
+    },
+    "fit_rows": 80622,
+    "half_seed": 20261204,
+    "holdout_manifest_sha256": "8c88b7531fb7f190a39b61ac8fba98a3a9d65a2bd3479adfcfed5f5a3df77214",
+    "holdout_rows_skipped": 25195,
+    "split_seed": 20261128,
+    "train_sha256": "1b86d2f957b33082081bba410fe129b475efebcc13c9014c3f447c8271aadf95"
+  }
+}
