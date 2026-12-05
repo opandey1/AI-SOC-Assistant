@@ -5,6 +5,7 @@
 /data/*.csv
 /models/*.pkl
 /models/*.joblib
+/models/triage_reference/
 /models/retrain_report.json
 /state/
 

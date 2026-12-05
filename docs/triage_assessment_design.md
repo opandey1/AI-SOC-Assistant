@@ -402,9 +402,13 @@ Markdown summary.
 
 **Hold-out boundary:**
 
-- KDDTrain+'s SHA-256 must equal the hold-out manifest's `source_sha256`.
+- KDDTrain+'s SHA-256 must equal the hold-out manifest's `source_sha256`. The real
+  KDDTrain+ is read only with the approved manifest's exact bytes, and every
+  manifest's index digest, count, order and bounds are checked before parsing.
 - H's line indices are skipped while parsing, so no H row is parsed, fitted or
   scored.
+- Every row's label must map to one of the five families; any other label stops the
+  run rather than counting as an attack.
 - Only the shift part reads KDDTest+. Draft 8 records 134 H rows whose 41 inputs equal
   a KDDTest+ row, and already excludes them from the pilot's E. So scoring KDDTest+
   never scores the pilot's evaluation rows.
@@ -501,12 +505,20 @@ The claims are for the reference detector's own alerts only (see
 **Record:** input SHA-256s, the hold-out manifest's SHA-256, `train_id`, the reference
 detector's and the policy's SHA-256, the `implementation_id`, settings, seeds, library
 versions and a schema version, validated on every rerun like the other measurement
-scripts.
+scripts. A refit need not reproduce the detector's bytes (RF trees can serialise
+different padding bytes), so a rerun replays: it verifies and reuses the saved
+detector and must reproduce the record exactly. Fitting afresh is an explicit choice
+that records new evidence. Each detector is stored once, never replaced, as
+`models/triage_reference/<SHA-256>.joblib`, never in the console's model or a
+registry. The record is published after its detector, in one atomic replace, so a
+failure never leaves an earlier record without its detector. The summary is a view
+of the record and is rewritten when stale. Each input is read once and parsed from
+the bytes that were hashed.
 
 ### Ship Rule (Pre-Registered, D2)
 
-Proposed values, for the owner to set before the development part runs, so before
-either arm is scored. The policy ships to Phase 2 only if **both** the development
+The owner set these values on 5 December, before the development part ran, so before
+either arm was scored. The policy ships to Phase 2 only if **both** the development
 evaluation half **and** a binding shift arm meet each bound **over rows and over
 distinct identities**:
 
@@ -633,7 +645,9 @@ Each phase is its own reviewed change.
 
 1. **Phase 0**: queue counts and aging only. Merged in PR #22.
 2. **Phase 1** after D2: the development part, its review and the owner's approval
-   line, then the shift part and the owner's commit of its shift record.
+   line, then the shift part and the owner's commit of its shift record. Implemented
+   in `scripts/backtest_triage.py` and `src/triage_assessor.py`; the development
+   record is in `docs/evaluation/triage_backtest/`.
 3. **Phase 2** only when all of these hold: the ship rule passed on a binding shift
    result; the explicit-class change has landed with its provenance mechanism (D8);
    and an evaluator boundary exists (D9). It then adds the assessor, its
@@ -643,12 +657,15 @@ Each phase is its own reviewed change.
 
 ## Decisions Needed
 
+D1, D2, D3, D7 and D8 were decided by the owner on 5 December, as proposed.
+
 - **D1** The invariants as written, including no per-ticket display in Phase 2.
-- **D2** The verdict thresholds and minimum cell size (proposed: 0.95 and 0.05, at
-  least 50 calibration rows), and the pre-registered ship rule with its consequences
-  (proposed above: both arms must pass over rows and identities, and a failure or
-  "no evidence" blocks).
-- **D3** Whether history affects the verdict in v1. Proposed: no; it is context only.
+  Decided as written.
+- **D2** The verdict thresholds and minimum cell size (0.95 and 0.05, at least 50
+  calibration rows), and the pre-registered ship rule with its consequences (both arms
+  must pass over rows and identities, and a failure or "no evidence" blocks). Decided
+  as proposed.
+- **D3** Whether history affects the verdict in v1. Decided: no; it is context only.
 - **D4** Storage: a separate database file (proposed) or new tables in the feedback
   database.
 - **D5** Where results live: Phase 0 queue panels on the Model page (proposed); Phase
@@ -656,7 +673,7 @@ Each phase is its own reviewed change.
 - **D6** The criteria for Phase 3. Proposed: the D2 bounds met on eligible analyst
   labels, any observed escape in U2R or R2L blocking, and rare families reported as
   "insufficient evidence" rather than relied on.
-- **D7** The phase order above.
+- **D7** The phase order above. Decided as written.
 - **D8** The label-eligibility mechanism. Decided by the owner on 5 December:
   per-review provenance, written by the explicit-class change.
 - **D9** The evaluator boundary for Phase 2: who the evaluator is (someone who does not

@@ -73,9 +73,9 @@ included in its commits.
 - **C4 - Review controls:** native captioned disposition cards and coloured family pills,
   explicit choice/name validation, ticket-scoped drafts and safe queue resets. Since PR #7
   a submitted review is attributed to the drafted ticket. Since 29 November a false
-  positive needs an explicitly chosen corrected class; there is no NORMAL default. In
-  review: the store API and the CLI reject one without a class too. Live Figma parity
-  is unverified.
+  positive needs an explicitly chosen corrected class; there is no NORMAL default.
+  Since PR #23 (5 December) the store API and the CLI reject one without a class too,
+  and every new review gets a provenance row. Live Figma parity is unverified.
 - **C5 - Persistence caption:** states that only generated alert tickets are stored.
 - **D1 - JSON browser verification:** real normal/alert submissions, invalid input,
   rendered SHAP evidence and ticket download checked against an isolated database.
@@ -145,11 +145,16 @@ included in its commits.
    found no dataset that meets protocol §8.3 as written. The owner deferred H1 on
    1 December; rule v1 stays in force meanwhile.
 3. **Triage assessment (J1):** the [design](triage_assessment_design.md) merged in
-   PR #21, and Phase 0 (read-only queue counts and aging on the Model page and
-   `python -m src.queue_health`) in PR #22. In review: the store API and CLI reject a
-   false positive without a corrected class, and every new review gets a provenance
-   row (per-review provenance, D8, decided 5 December). Phase 1 waits for the owner's
-   D2 settings; Phase 2 also needs that change merged and an evaluator boundary (D9).
+   PR #21, Phase 0 (read-only queue counts and aging on the Model page and
+   `python -m src.queue_health`) in PR #22, and the explicit-class change with
+   per-review provenance (D8) in PR #23. The owner decided D1, D2, D3 and D7 as
+   proposed on 5 December. In review: Phase 1's backtest and its
+   [development record](evaluation/triage_backtest/development_summary.md). On the
+   development evaluation half the policy calls 4,644 of 4,697 reference alerts likely
+   attacks, with no false alarm, and none likely benign, so the escape-share bound has
+   no evidence and, under the pre-registered rule, the policy cannot ship whatever the
+   shift arm shows. Whether to run the shift part on KDDTest+ anyway is the owner's
+   call after review.
 4. **Dependencies (E2, E9, E4, E5):** triage the 60 advisories (the Pillow set needs a
    Streamlit release that accepts Pillow 13; the LangChain set needs a stack migration),
    lock every installed package, scan the image and add a container smoke test.

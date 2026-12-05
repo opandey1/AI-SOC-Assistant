@@ -407,6 +407,7 @@ src/
   governance_errors.py  reason codes for actionable retraining and registry failures
   pipeline.py     runnable command-line pipeline
   queue_health.py read-only review-queue counts and aging
+  triage_assessor.py    advisory triage verdicts and their metrics (backtest only)
   retrain.py      analyst-feedback Random Forest update
   runtime.py      shared single-connection analysis runtime
   streaming.py    delayed replay plus Kafka consumer/publisher
