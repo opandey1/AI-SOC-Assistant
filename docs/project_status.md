@@ -73,8 +73,9 @@ included in its commits.
 - **C4 - Review controls:** native captioned disposition cards and coloured family pills,
   explicit choice/name validation, ticket-scoped drafts and safe queue resets. Since PR #7
   a submitted review is attributed to the drafted ticket. Since 29 November a false
-  positive needs an explicitly chosen corrected class; there is no NORMAL default. Live
-  Figma parity is unverified.
+  positive needs an explicitly chosen corrected class; there is no NORMAL default. In
+  review: the store API and the CLI reject one without a class too. Live Figma parity
+  is unverified.
 - **C5 - Persistence caption:** states that only generated alert tickets are stored.
 - **D1 - JSON browser verification:** real normal/alert submissions, invalid input,
   rendered SHAP evidence and ticket download checked against an isolated database.
@@ -144,9 +145,11 @@ included in its commits.
    found no dataset that meets protocol §8.3 as written. The owner deferred H1 on
    1 December; rule v1 stays in force meanwhile.
 3. **Triage assessment (J1):** the [design](triage_assessment_design.md) merged in
-   PR #21. In review: Phase 0, read-only queue counts and aging on the Model page and
-   `python -m src.queue_health`. Phase 1 waits for the owner's D2 settings; Phase 2 also
-   needs the explicit-class provenance change (D8) and an evaluator boundary (D9).
+   PR #21, and Phase 0 (read-only queue counts and aging on the Model page and
+   `python -m src.queue_health`) in PR #22. In review: the store API and CLI reject a
+   false positive without a corrected class, and every new review gets a provenance
+   row (per-review provenance, D8, decided 5 December). Phase 1 waits for the owner's
+   D2 settings; Phase 2 also needs that change merged and an evaluator boundary (D9).
 4. **Dependencies (E2, E9, E4, E5):** triage the 60 advisories (the Pillow set needs a
    Streamlit release that accepts Pillow 13; the LangChain set needs a stack migration),
    lock every installed package, scan the image and add a container smoke test.

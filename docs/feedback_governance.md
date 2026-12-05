@@ -113,6 +113,15 @@ rollback/error releases the lock. This prevents a review write slipping between 
 freshness check and pointer commit. It is not a distributed database protocol or
 protection against filesystem-owner replacement/tampering. Hashes remain unsigned.
 
+Since 5 December 2026 the store API and the `src.feedback review` CLI reject a false
+positive without a corrected class, as the console already did; nothing fills one in.
+Each new review gets a `review_provenance` row (review ID, whether a class was given,
+`writer_version` 1) in the same transaction as the review. Reviews written earlier have
+no row; nothing is backfilled. The snapshot, its digest, `feedback_examples()` and the
+promotion freshness check read only `reviews` and `tickets`, so provenance never
+changes a cohort. It records which reviews were written under the explicit-class rule,
+for the triage assessment's label eligibility (decision D8); it is not authentication.
+
 Missing feedback storage is opened `mode=rw` and fails without recreating a blank
 database. The stored absolute database path means moving a candidate/database is not
 automatically portable: train a new candidate at the new location. No production

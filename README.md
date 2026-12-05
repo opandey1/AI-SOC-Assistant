@@ -188,6 +188,12 @@ python -m src.retrain
 python -m src.model_registry list
 ```
 
+A false positive needs an explicit corrected class in the console, the CLI and the
+store API; nothing fills one in. Each new review also gets a `review_provenance` row,
+written in the same transaction, with its writer version and whether a class was
+given. Reviews written before this rule have no such row. Training never reads
+provenance.
+
 Reviews are append-only. Within each run, RF baseline and candidate share an Isolation
 Forest fitted from the original training data; feedback updates the RF only. Weights
 must be finite, positive and at most 60.0. Governed training uses the latest decision

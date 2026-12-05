@@ -219,11 +219,14 @@ shown with its review coverage.
   explicit choice or the old implicit default; the schema stores both identically.
   - Only reviews written after the explicit-class rule covers every write path are
     eligible.
-  - Proposed mechanism (D8): the store and CLI change decided on 2 December also
-    writes a `review_provenance` row in the same transaction as each review, with the
-    review ID, whether the class was chosen explicitly, and the writer version.
+  - Mechanism (D8, per-review provenance, decided by the owner on 5 December): the
+    store and CLI change decided on 2 December also writes a `review_provenance` row
+    in the same transaction as each review, with the review ID, whether the class was
+    chosen explicitly (a class was given; the store never fills one in), and the
+    writer version.
   - Reviews without that row are legacy: reported separately, never in the primary
-    figures. The alternative is a recorded per-database review-ID watermark.
+    figures. The rejected alternative, a recorded per-database review-ID watermark,
+    would count reviews from an older writer that is still running as eligible.
 - **Comparison label.** For each ticket, the first eligible conclusive review is frozen
   as its label:
 
@@ -628,7 +631,7 @@ tests that expectation before any verdict is recorded.
 
 Each phase is its own reviewed change.
 
-1. **Phase 0** can start now: queue counts and aging only.
+1. **Phase 0**: queue counts and aging only. Merged in PR #22.
 2. **Phase 1** after D2: the development part, its review and the owner's approval
    line, then the shift part and the owner's commit of its shift record.
 3. **Phase 2** only when all of these hold: the ship rule passed on a binding shift
@@ -654,8 +657,8 @@ Each phase is its own reviewed change.
   labels, any observed escape in U2R or R2L blocking, and rare families reported as
   "insufficient evidence" rather than relied on.
 - **D7** The phase order above.
-- **D8** The label-eligibility mechanism: per-review provenance (proposed) or a
-  per-database review-ID watermark.
+- **D8** The label-eligibility mechanism. Decided by the owner on 5 December:
+  per-review provenance, written by the explicit-class change.
 - **D9** The evaluator boundary for Phase 2: who the evaluator is (someone who does not
   review), and the OS-level separation (a separate account or machine that no reviewer
   can read). Without one, Phase 2 does not run on live tickets.
