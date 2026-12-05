@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,11 @@ from src.runtime import ConnectionAnalysis
 
 REVIEW_DISPOSITIONS = ("confirmed_attack", "false_positive", "needs_investigation")
 CORRECTABLE_CLASSES = tuple(name for name in CLASS_NAMES if name != "unknown")
+# Written to review_provenance with every review (triage design, decision D8).
+# Version 1: the store never fills in a corrected class, so a stored class is always
+# the caller's explicit choice and a false positive must name one. A review without a
+# provenance row predates this rule. Training never reads provenance.
+REVIEW_WRITER_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -117,6 +123,13 @@ class FeedbackStore:
                     FOREIGN KEY (ticket_id) REFERENCES tickets(id) ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS review_provenance (
+                    review_id INTEGER PRIMARY KEY,
+                    class_explicit INTEGER NOT NULL CHECK (class_explicit IN (0, 1)),
+                    writer_version INTEGER NOT NULL CHECK (writer_version >= 1),
+                    FOREIGN KEY (review_id) REFERENCES reviews(id) ON DELETE CASCADE
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_tickets_created_at
                     ON tickets(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_reviews_ticket_id
@@ -183,12 +196,16 @@ class FeedbackStore:
         analyst_notes: str | None = None,
         reviewed_by: str = "analyst",
     ) -> int:
-        """Append a review while preserving earlier decisions for auditability."""
+        """Append a review while preserving earlier decisions for auditability.
+
+        The review and its provenance row are written in one transaction. A corrected
+        class is never filled in: a false positive must name one explicitly.
+        """
 
         if disposition not in REVIEW_DISPOSITIONS:
             raise ValueError(f"Unsupported disposition: {disposition}")
         if disposition == "false_positive" and corrected_class is None:
-            corrected_class = "normal"
+            raise ValueError("A false-positive review needs an explicit corrected class.")
         if corrected_class is not None and corrected_class not in CORRECTABLE_CLASSES:
             raise ValueError(f"Unsupported corrected class: {corrected_class}")
         if not reviewed_by.strip():
@@ -218,8 +235,15 @@ class FeedbackStore:
                 ),
             )
             review_id = cursor.lastrowid
-        if review_id is None:
-            raise RuntimeError("Review insert did not return an ID.")
+            if review_id is None:
+                raise RuntimeError("Review insert did not return an ID.")
+            connection.execute(
+                """
+                INSERT INTO review_provenance (review_id, class_explicit, writer_version)
+                VALUES (?, ?, ?)
+                """,
+                (review_id, int(corrected_class is not None), REVIEW_WRITER_VERSION),
+            )
         return int(review_id)
 
     @staticmethod
@@ -403,14 +427,26 @@ def build_parser() -> argparse.ArgumentParser:
     review = subparsers.add_parser("review", help="Append an analyst decision.")
     review.add_argument("ticket_id", type=int)
     review.add_argument("--disposition", required=True, choices=REVIEW_DISPOSITIONS)
-    review.add_argument("--corrected-class", choices=CORRECTABLE_CLASSES)
+    review.add_argument(
+        "--corrected-class",
+        choices=CORRECTABLE_CLASSES,
+        help="Required for a false_positive review; never filled in.",
+    )
     review.add_argument("--notes")
     review.add_argument("--analyst", default="analyst")
     return parser
 
 
-def main() -> None:
-    args = build_parser().parse_args()
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if (
+        args.command == "review"
+        and args.disposition == "false_positive"
+        and args.corrected_class is None
+    ):
+        # Checked before the store opens, so a rejected command creates nothing.
+        parser.error("a false_positive review needs --corrected-class")
     store = FeedbackStore(args.database)
     if args.command == "review":
         review_id = store.record_review(

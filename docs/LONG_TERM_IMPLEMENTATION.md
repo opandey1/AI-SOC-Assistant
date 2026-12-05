@@ -44,7 +44,7 @@ docker compose --profile streaming up --build
 - Added `src/feedback.py` with WAL-enabled SQLite storage.
 - Ticket writes are idempotent by `event_id`.
 - Reviews are append-only; queries expose the latest analyst decision while preserving history.
-- False positives default to corrected class `normal`, with validation against the five supported classes.
+- False positives default to corrected class `normal`, with validation against the five supported classes. (Superseded: the console has required an explicit class since 29 November 2026, and the store API and CLI since 5 December 2026.)
 - Added `src/model_store.py` for atomic, versioned `joblib` artifacts.
 - Added `src/retrain.py`. It keeps the Isolation Forest fixed, applies reviewed false positives to the Random Forest with an explicit weight, and compares correction behavior plus whole-test metrics before saving.
 - The pipeline, stream consumer, and dashboard persist generated alert tickets to `state/soc_feedback.db` by default.
