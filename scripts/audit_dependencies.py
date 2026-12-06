@@ -1,8 +1,9 @@
 """Run pip-audit and fail on any advisory that has not been reviewed and accepted.
 
 Accepted advisories live in pip-audit-accepted.txt as '<package> <advisory ID>' lines
-under a 'review-by: YYYY-MM-DD' date. An advisory is accepted only for the package it
-is listed under, by its ID or any of its aliases. The run fails when:
+under a 'review-by: YYYY-MM-DD' date, which a list with entries must have. An advisory
+is accepted only for the package it is listed under, by its ID or any of its aliases.
+The run fails when:
 
 - pip-audit reports an advisory that is not accepted;
 - the review-by date has passed, so every acceptance must be looked at again;
@@ -28,8 +29,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ACCEPTED = PROJECT_ROOT / "pip-audit-accepted.txt"
 
 
-def parse_accepted(text: str) -> tuple[date, set[tuple[str, str]]]:
-    """The review-by date and the accepted (package, advisory ID) pairs."""
+def parse_accepted(text: str) -> tuple[date | None, set[tuple[str, str]]]:
+    """The review-by date and the accepted (package, advisory ID) pairs.
+
+    An empty list needs no date; any acceptance needs one, so none is open-ended.
+    """
 
     review_by: date | None = None
     accepted: set[tuple[str, str]] = set()
@@ -44,7 +48,7 @@ def parse_accepted(text: str) -> tuple[date, set[tuple[str, str]]]:
         if len(fields) != 2:
             raise ValueError(f"line {number}: expected '<package> <advisory ID>'")
         accepted.add((fields[0].lower(), fields[1]))
-    if review_by is None:
+    if accepted and review_by is None:
         raise ValueError("the accepted list has no 'review-by: YYYY-MM-DD' line")
     return review_by, accepted
 
@@ -156,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
 
     review_by, accepted = parse_accepted(args.accepted.read_text(encoding="utf-8"))
     today = args.today or datetime.now(timezone.utc).date()
-    if today > review_by:
+    if accepted and today > review_by:
         print(f"The accepted advisories were due for review on {review_by}; review them again.")
         return 1
     try:
@@ -171,9 +175,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Unaccepted advisory: {entry}")
     audited = len(report["dependencies"])
     reported = sum(len(dependency["vulns"]) for dependency in report["dependencies"])
+    until = f" until {review_by}" if accepted else ""
     print(
         f"{audited} dependencies audited; {reported} advisories reported; "
-        f"{reported - len(problems)} accepted until {review_by}; {len(problems)} unaccepted."
+        f"{reported - len(problems)} accepted{until}; {len(problems)} unaccepted."
     )
     return 1 if problems else 0
 

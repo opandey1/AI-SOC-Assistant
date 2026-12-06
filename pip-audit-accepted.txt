@@ -1,69 +1,10 @@
 # pip-audit advisories accepted after review. scripts/audit_dependencies.py fails
 # the build on any advisory not listed here, and on every run after review-by.
 #
-# Accepted by the owner on 6 December 2026. All 42 are in Pillow 12.3.0 and fixed
-# only in Pillow 13.0.0, which needs Python 3.11 or later. Streamlit 1.67.0 and
-# 1.68.0 allow Pillow 13 (pillow<14) and also need Python 3.11 or later; the pinned
-# Streamlit 1.62.0, like every release up to 1.66.0, requires pillow<13. So every
-# supported resolution, Python 3.10 to 3.12 and the Docker image's Python 3.11,
-# installs Pillow 12.3.0 today (re-checked 6 December 2026).
+# None are accepted. The 42 Pillow 12.3.0 advisories accepted on 6 December 2026
+# were removed the same day, when the owner dropped Python 3.10 (end of life since
+# 1 October 2026) and Streamlit moved to 1.68.0, which allows Pillow 13.0.0.
 #
-# Exit plan, tracked in docs/project_status.md (Next Work 4): test Streamlit 1.67 or
-# later with Pillow 13 on Python 3.11 and later (CI's 3.11 and 3.12 jobs, the Docker
-# image and the browser suite), then narrow this acceptance to the Python 3.10
-# resolution, which cannot install Pillow 13. Dropping Python 3.10 support is a
-# separate owner decision.
-#
-# Reachability, from a static inspection on 6 December 2026 (a scoped finding, not
-# a guarantee): the advisories concern Pillow processing crafted or malformed images,
-# fonts or PDF files. No console path was found that passes analyst-supplied images
-# to Pillow: the console has no file upload, st.image or camera input; the project
-# imports Pillow directly only in scripts/generate_readme_assets.py, on local files;
-# and Matplotlib, which writes images through Pillow, runs only in the offline
-# evaluation scripts, on figures they draw. Pillow's use inside Streamlit and other
-# dependencies was not traced.
-#
+# To accept an advisory, record why and add a review-by date (required whenever
+# the list has entries).
 # Format: review-by: YYYY-MM-DD, then one '<package> <advisory ID>' per line.
-review-by: 2027-03-06
-pillow GHSA-22hg-r758-rrw9
-pillow GHSA-24rc-8hj2-v98c
-pillow GHSA-254f-3936-288h
-pillow GHSA-332p-7hrc-92wf
-pillow GHSA-462x-pgg6-55fp
-pillow GHSA-5xm2-6676-qcp9
-pillow GHSA-65qm-jvmh-6pqg
-pillow GHSA-74r2-7ff9-mjj2
-pillow GHSA-78g4-xqwv-q3g8
-pillow GHSA-c6hw-5grf-ff96
-pillow GHSA-f2g6-542v-9j58
-pillow GHSA-fc9g-5qg7-mf45
-pillow GHSA-g7cr-3p24-7wf7
-pillow GHSA-gg2r-wvfm-q9rx
-pillow GHSA-j4m9-6w36-pw47
-pillow GHSA-jg86-v3jv-hrpm
-pillow GHSA-mrfp-p49p-3hf2
-pillow GHSA-p4wg-p73j-c528
-pillow GHSA-q45j-58j2-45rg
-pillow GHSA-vx6w-vv9f-6gvg
-pillow GHSA-w889-685w-c8fh
-pillow GHSA-wqgw-9xfh-qf2g
-pillow GHSA-xcvg-w56q-r89m
-pillow PYSEC-2026-4326
-pillow PYSEC-2026-4327
-pillow PYSEC-2026-4328
-pillow PYSEC-2026-4329
-pillow PYSEC-2026-4330
-pillow PYSEC-2026-4331
-pillow PYSEC-2026-4332
-pillow PYSEC-2026-4333
-pillow PYSEC-2026-4334
-pillow PYSEC-2026-4335
-pillow PYSEC-2026-4336
-pillow PYSEC-2026-4337
-pillow PYSEC-2026-4338
-pillow PYSEC-2026-4339
-pillow PYSEC-2026-4340
-pillow PYSEC-2026-4341
-pillow PYSEC-2026-4342
-pillow PYSEC-2026-4343
-pillow PYSEC-2026-4363

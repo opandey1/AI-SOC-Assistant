@@ -3,7 +3,7 @@
 An explainable AI triage pipeline that classifies NSL-KDD network connections into specific attack families, fuses supervised and unsupervised anomaly signals, and generates analyst-ready SOC incident tickets with GenAI.
 
 [![CI](https://github.com/opandey1/AI-SOC-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/opandey1/AI-SOC-Assistant/actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/python-3.10--3.12-blue)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.11--3.12-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Dataset](https://img.shields.io/badge/dataset-NSL--KDD-purple)](https://www.unb.ca/cic/datasets/nsl.html)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/opandey1/AI-SOC-Assistant/blob/main/notebooks/AI_Powered_SOC_Assistant.ipynb)
@@ -92,7 +92,7 @@ Each detected attack family maps to a MITRE ATT&CK tactic, giving analysts a sha
 
 ## Quickstart
 
-Use CPython **3.10, 3.11, or 3.12**. Other versions are not part of the supported or CI-tested matrix.
+Use CPython **3.11 or 3.12**. Other versions are not part of the supported or CI-tested matrix. Python 3.10 was dropped on 6 December 2026: it reached end of life on 1 October 2026, and the pinned Streamlit 1.68 and Pillow 13 need 3.11 or later.
 
 ```bash
 git clone https://github.com/opandey1/AI-SOC-Assistant.git
@@ -284,7 +284,7 @@ Regenerate the README ticket preview and animated terminal demo:
 python scripts/generate_readme_assets.py
 ```
 
-The committed metrics are produced with the supported Python range and the exact direct dependency versions in `requirements.txt`. Record the Python version, dependency inventory, dataset checksums, arguments, and random seed when publishing a comparison. Use `--use-test-set` for the separate `KDDTest+` cross-distribution protocol.
+Committed evaluation evidence keeps the runtime and dependency versions it was produced with, which can predate the current pins and supported Python range. For example, the frozen triage development record binds Python 3.10.12 and its library versions. Replaying a record exactly needs its recorded runtime; that is separate from the application setup in the Quickstart. Record the Python version, dependency inventory, dataset checksums, arguments, and random seed when publishing a comparison. Use `--use-test-set` for the separate `KDDTest+` cross-distribution protocol.
 
 ### Run with Docker
 
@@ -359,9 +359,10 @@ It runs `pip-audit --strict` on `requirements.txt` and fails on any advisory tha
 not accepted in [`pip-audit-accepted.txt`](pip-audit-accepted.txt), where an
 acceptance covers one package and one advisory ID or alias. It also fails when
 pip-audit cannot audit a dependency or returns a report that is incomplete or
-contradicts its exit status, and on every run after the list's review-by date
-(6 March 2027), so acceptances cannot quietly become permanent. On 6 December 2026
-the Python 3.10, 3.11 and 3.12 resolutions reported the same set:
+contradicts its exit status. A list with entries needs a review-by date, and the
+build fails on every run after it, so acceptances cannot quietly become permanent.
+The list is empty: on 6 December 2026 the Python 3.11 and 3.12 resolutions report no
+advisories.
 
 - **LangChain/LangGraph: cleared.** The 18 advisories reported for the 0.2/0.3 pins
   (across `langchain-core`, `langgraph`, `langgraph-checkpoint`, `langgraph-sdk`,
@@ -371,23 +372,15 @@ the Python 3.10, 3.11 and 3.12 resolutions reported the same set:
   `langchain.agents.create_agent` but still supported. No real LLM was called while
   testing this (no API keys or Ollama here); the tests drive the real graph with a
   local chat model.
-- **Pillow 12.3.0: 42 advisories, accepted until 6 March 2027.** Every one is fixed
-  only in Pillow 13.0.0, which needs Python 3.11 or later. Streamlit 1.67.0 and 1.68.0
-  allow Pillow 13 (`pillow<14`) and also need Python 3.11 or later; the pinned 1.62.0,
-  like every release up to 1.66.0, requires `pillow<13`. So every supported
-  resolution, including the Docker image's Python 3.11, installs Pillow 12.3.0 today.
-  - The advisories concern Pillow processing crafted images, fonts or PDF files. A
-    static inspection on 6 December found no console path that passes
-    analyst-supplied images to Pillow: the console has no file upload, `st.image` or
-    camera input; the project imports Pillow directly only in
-    `scripts/generate_readme_assets.py`, on local files; and Matplotlib, which writes
-    images through Pillow, runs only in the offline evaluation scripts. That is the
-    scope of the check, not a guarantee: Pillow's use inside Streamlit and other
-    dependencies was not traced.
-  - Exit plan ([project status](docs/project_status.md), Next Work 4): test Streamlit
-    1.67 or later with Pillow 13 on Python 3.11 and later, then narrow the acceptance
-    to the Python 3.10 resolution, which cannot install Pillow 13. Dropping Python
-    3.10 support is a separate owner decision.
+- **Pillow: cleared.** The 42 advisories in Pillow 12.3.0 are fixed only in Pillow
+  13.0.0, which needs Python 3.11 or later, as does Streamlit 1.67, the first release
+  that allows it (`pillow<14`). Python 3.10 reached end of life on 1 October 2026, so
+  the owner dropped it on 6 December and Streamlit moved from 1.62.0 to 1.68.0.
+  `requirements.txt` pins `pillow==13.0.0` directly: Streamlit and Matplotlib still
+  accept 12.3.0, so without the pin, installing the requirements into an existing
+  environment would keep it. Fresh installs, upgraded environments and the Docker
+  image's Python 3.11 all get Pillow 13.0.0. The acceptance recorded for Pillow
+  12.3.0 earlier that day was removed.
 
 Upgrading an existing environment from the 0.x pins: pip can delete files that
 `langgraph-prebuilt` installed while it removes the old `langgraph`, and then
@@ -428,11 +421,11 @@ streamlit_app.py  analyst triage, review queue, and model operations console
 tests/            pytest unit tests for ingestion, preprocessing, SHAP, tickets, and console rendering
 browser_tests/    Playwright console checks against isolated app copies
 constraints-web.txt  pinned Streamlit web-stack versions for local, CI and Docker installs
-pip-audit-accepted.txt  reviewed, dated acceptances for advisories fixable only upstream
+pip-audit-accepted.txt  reviewed, dated advisory acceptances (none at present)
 notebooks/
   AI_Powered_SOC_Assistant.ipynb
 docs/             architecture, sample ticket, and protocol-scoped evaluation artifacts
-.github/workflows/ci.yml   dependency checks, black, flake8, and pytest on Python 3.10-3.12;
+.github/workflows/ci.yml   dependency checks, black, flake8, and pytest on Python 3.11-3.12;
                            Chromium browser suite; non-root Docker build
 Dockerfile, docker-compose.yml
 ```

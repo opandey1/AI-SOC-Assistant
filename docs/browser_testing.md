@@ -15,7 +15,7 @@ datasets, a running user server, cloud credentials or a saved model artifact.
 | Real browser workflows | `browser_tests/test_console.py`: four workflows at 1440, 1024, 390 and 320 px, using official Playwright fixtures and native interactions. Actual preprocessing, RF/ISO inference, SHAP, template rendering and SQLite operations execute. | No scorer/store mocks or fake reviews in the browser UI. Temporary placeholder data makes functional checks repeatable without claiming model quality. |
 | Diagnostics and evidence | `browser_tests/conftest.py` captures page errors and rejects external browser HTTP requests. Each case records screenshots, geometry, source/dataset hashes and server logs; Playwright retains failure traces/screenshots. | Failures have inspectable artifacts. Only synthetic inputs/reviewer names reach these files, not operational incident data. |
 | Harness safety tests | `tests/test_browser_harness.py` verifies source identity, copy allowlist, fixture schema/cohort, environment filtering and fail-closed ownership/startup. | Safety properties are checked by the ordinary unit suite without requiring Playwright or an installed browser. |
-| Blocking browser CI | `.github/workflows/ci.yml` adds a separate Python 3.12/Chromium job, installs browser system dependencies and uploads evidence even on failure. Direct test dependencies are pinned in `requirements-browser.txt`. | Browser failures are blocking; the existing Python 3.10-3.12 unit/coverage matrix and container build remain separate. Optional tools do not enter the application image. |
+| Blocking browser CI | `.github/workflows/ci.yml` adds a separate Python 3.12/Chromium job, installs browser system dependencies and uploads evidence even on failure. Direct test dependencies are pinned in `requirements-browser.txt`. | Browser failures are blocking; the Python 3.11-3.12 unit/coverage matrix and container build remain separate. Optional tools do not enter the application image. |
 
 ## Coverage of the Browser Suite
 
@@ -51,7 +51,7 @@ directories, not additional production modules.
 ## Reproduce
 
 From a checkout with the normal `requirements.txt` installed, use the project's
-supported Python range, **3.10-3.12**:
+supported Python range, **3.11-3.12**:
 
 ```powershell
 python -m pip install -r requirements-browser.txt
@@ -160,8 +160,9 @@ New changes still need their own remote run after publication.
   this is not an OS-level network sandbox or a complete environment-secret scrub.
 - Screenshots are diagnostic artifacts, **not pixel-diff baselines**. Geometry and
   workflow assertions block regressions; exact cross-OS rendering and accessibility
-  certification are not claimed. The canvas-grid row click is tied to pinned
-  Streamlit 1.60's row pitch; update it deliberately when upgrading Streamlit.
+  certification are not claimed. The canvas-grid row click is tied to the pinned
+  Streamlit's 35 px row pitch (unchanged through 1.68; see the 6 December
+  follow-up); recheck it deliberately when upgrading Streamlit.
 - Native forms still do not autosave unsubmitted drafts. No production behaviour,
   Figma nodes or published evaluation figures changed. Dependency advisories remain
   untriaged; this pass does not claim remediation or a fresh vulnerability audit.
@@ -355,3 +356,55 @@ for Testing 153):
 
 The CI trace was not inspected; the CI ordering was reproduced locally, not read from
 the failed run.
+
+## Streamlit 1.68 Follow-Up - 6 December 2026
+
+Python 3.10 was dropped and Streamlit moved from 1.62.0 to 1.68.0 (for Pillow 13).
+Two test helpers changed because Streamlit's DOM changed; application code did not:
+
+- **Disposition radio name.** Streamlit 1.64 and later expose option captions as
+  descriptions, so a radio's accessible name is its label alone. `disposition()` now
+  matches the exact label; the old pattern required the caption after it.
+- **Desktop sidebar check.** `layout()` used "top bar starts at 300 px or more".
+  Streamlit 1.66 and later size the sidebar in rem: 262.5 px at this theme's 14 px
+  base font (300 px on 1.62; limits 175-525 px, previously 200-600). The Model page's
+  block container has 26 px side padding, so its top bar starts at 288.5 px with the
+  sidebar open, and the old threshold failed. The check now measures the sidebar
+  itself: it must start at x = 0 and be at least 150 px wide, and the top bar must
+  start at or right of its edge.
+  - Streamlit 1.66 moved the sidebar's state from `aria-expanded` to
+    `data-collapsed`, but the check does not use either. With
+    `initial_sidebar_state="collapsed"`, `data-collapsed` still read `"false"` while
+    the sidebar sat off-canvas at x = -262.5 px, 1 px wide.
+  - That collapsed app copy (not committed) fails the new check at 1440 px.
+
+Checked with no change needed:
+
+- The main content is now `<main data-testid="stMain">` (it was a `<section>`); the
+  tests select it without a tag.
+- A selector probe found no `src/ui.py` CSS selector (170) that matched on 1.62 and
+  not on 1.68. It ran on Triage, Review queue and Model at 1440 px, the same flows on
+  both versions.
+- The running-status widget is still inside `header` and hidden.
+- The 35 px grid row pitch still selects the intended ticket.
+
+Verification, local Python 3.10.12 with Chromium 158. This sandbox has no Python 3.11
+or later, so Streamlit 1.68 ran through a **test-only shim**:
+
+- Pure-Python packages from the Python 3.11 resolution, Streamlit 1.68.0 among them,
+  were installed with `--ignore-requires-python`.
+- Compiled packages used their newest releases with 3.10 wheels, for example Pillow
+  12.3.0, PyArrow 25.0.1 and SciPy 1.15.3.
+- A startup module backfilled the 3.11 standard-library names those packages use:
+  `enum.StrEnum` and `global_enum`, `typing.Self` and related names, `datetime.UTC`,
+  `tomllib`, `ast.TryStar` and the exception-group builtins.
+
+Results:
+
+- The browser suite: 27 passed (23 plus the 4 queue-health cases).
+- 24 console reports, with no page errors or blocked requests.
+- Before the fix, 8 cases failed on these two checks. With the same browser on
+  Streamlit 1.62, the three affected tests passed at 1440 px with the old checks.
+
+This is not evidence for CPython 3.11 or 3.12 or for Chrome for Testing; CI's runs
+are.

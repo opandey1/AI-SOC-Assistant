@@ -35,6 +35,8 @@ not close Figma drawing item 6 or certify pixel-identical design alignment.
   form edits should not be treated as persisted across navigation or other reruns.
 - The styles target the pinned Streamlit 1.60 native DOM. Recheck them when upgrading.
   This is keyboard interaction evidence, not a complete accessibility audit.
+  (6 December 2026: rechecked for Streamlit 1.68; no selector stopped matching. See
+  [browser testing](browser_testing.md#streamlit-168-follow-up---6-december-2026).)
 - The browser scripts/screenshots are machine-specific and ignored, not a portable
   CI suite. E6 remains open. JSON/live replay and all other Triage states remain
   outside this verification scope. Recheck Triage's SVG empty-state icon separately.

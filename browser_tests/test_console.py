@@ -21,7 +21,8 @@ def select(page, name, *, scope=None):
 def disposition(page, name):
     group = page.locator(".st-key-review_disposition")
     group.get_by_text(name, exact=True).click()
-    expect(group.get_by_role("radio", name=re.compile(rf"^{re.escape(name)}\s"))).to_be_checked()
+    # Streamlit 1.64+ exposes option captions as descriptions, so the name is the label.
+    expect(group.get_by_role("radio", name=name, exact=True)).to_be_checked()
 
 
 def settled(page):
@@ -70,11 +71,13 @@ def layout(console, name):
         """() => {
             const rect = el => el.getBoundingClientRect().toJSON();
             const main = document.querySelector('[data-testid=stMain]');
+            const sidebar = document.querySelector('[data-testid=stSidebar]');
             const header = document.querySelector('.soc-topbar');
             const brand = document.querySelector('.soc-brand');
             const elements = [...document.querySelectorAll('.soc-score, .soc-evidence-row, .soc-proto, .st-key-review_corrected_class button')];
             return {width: innerWidth, documentWidth: document.documentElement.scrollWidth,
                 mainWidth: main.clientWidth, mainScrollWidth: main.scrollWidth,
+                sidebar: rect(sidebar),
                 header: rect(header), brand: rect(brand),
                 elements: elements.map(el => ({box: rect(el), client: el.clientWidth, scroll: el.scrollWidth}))};
         }"""
@@ -83,7 +86,11 @@ def layout(console, name):
     assert geometry["mainScrollWidth"] <= geometry["mainWidth"] + 1
     assert geometry["brand"]["right"] <= geometry["header"]["right"] + 1
     if geometry["width"] >= 1024:
-        assert geometry["header"]["left"] >= 300, "Desktop sidebar must be expanded"
+        # Streamlit 1.66+ sizes the sidebar in rem (262.5 px at this theme's 14 px base
+        # font, 175 px minimum) and moves it off-canvas when collapsed.
+        sidebar = geometry["sidebar"]
+        assert sidebar["left"] >= 0 and sidebar["width"] >= 150, "Desktop sidebar must be expanded"
+        assert geometry["header"]["left"] >= sidebar["right"]
     for element in geometry["elements"]:
         assert element["box"]["width"] > 0
         assert element["box"]["right"] <= geometry["width"] + 1
