@@ -14,7 +14,7 @@ snapshot; earlier task-level evidence stays in the task records linked at the en
 | Browser suite | 23 Chromium cases: 16 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, plus 3 readiness checks; blocking CI job | Last full local run: all 23 passed on 25 November during the PR #5 fix (322.47 s). PRs #6 and #7 re-ran the affected cases locally. Synthetic fixtures, not a quality benchmark. |
 | Real-data candidate check | Two governed candidates trained on KDDTrain+ and evaluated on KDDTest+ on 25 November; both rejected | Each added five correct corrections whose own predictions stayed the same. Each lowered accuracy and some class recalls while raising macro F1, so the zero-tolerance check rejected both. See [real-data review evidence](candidate_governance.md#real-data-review-evidence). Open under E3. |
 | Dependency pins | Streamlit 1.62.0; [web-stack constraints](../constraints-web.txt) pin 8 ASGI packages for local installs, CI and Docker | Python 3.10 resolves Starlette 1.7.0; 3.11 and later resolve 1.10.0, which requires Python 3.11+. Other transitive dependencies still float. |
-| Dependency advisories | `pip-audit` 2.7.3 on 26 November, Python 3.10 resolution of `requirements.txt`: 60 advisories in 8 packages | 42 in Pillow 12.3.0, all fixed only in 13.0.0, which Streamlit 1.62.0 excludes (`pillow<13`); 18 across 7 LangChain/LangGraph packages. Codex found the same counts in PR #7's Python 3.10 CI audit log. Not triaged. The CI audit step stays non-blocking. |
+| Dependency advisories | `pip-audit` 2.7.3 on 6 December, Python 3.10, 3.11 and 3.12 resolutions of `requirements.txt`: 42 advisories, all in Pillow 12.3.0 | On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins clear the other 18. The 42 are fixed only in Pillow 13 (Python 3.11+), which the Streamlit 1.62.0 pin excludes (`pillow<13`). The owner accepted them until 6 March 2027 in `pip-audit-accepted.txt`. CI's audit step now blocks on any other advisory, an incomplete scan or an expired review date (see Next Work 4). |
 | Figma access | Last attempt on 9 October hit the Starter-plan quota | Not retried since. No drawing changes or inferred closures. |
 | Evolution brief | Dated 155-test checkpoint | Not regenerated; this record holds the current numbers. |
 
@@ -82,8 +82,11 @@ included in its commits.
 - **D2 - Narrow viewports, sampled core paths:** all three workspaces have four-width
   evidence. This closes the named gap, not whole-app or device certification.
 - **E1 - Coverage measurement:** unexecuted runtime files stay in the denominator; floor 70%.
-- **E2 - Dependency audit capability:** CI runs `pip-audit`, non-blocking. Closing the
-  scanner setup does **not** close advisory remediation (see the advisory row above).
+- **E2 - Dependency audit capability:** CI runs `pip-audit --strict` through
+  `scripts/audit_dependencies.py`, which blocks on unaccepted advisories, incomplete
+  scans and an expired review date (non-blocking before the 6 December change).
+  Closing the scanner setup does **not** close advisory remediation (see the advisory
+  row above).
 - **E6 - Portable browser suite and CI:** isolated fixtures, workflow/layout assertions and
   a blocking Chromium job; the two November Chromium failures were fixed in PRs #5 and #6.
 - **F1 - LLM fallback telemetry:** rejection reason codes and provider failures are logged
@@ -148,16 +151,32 @@ included in its commits.
    PR #21, Phase 0 (read-only queue counts and aging on the Model page and
    `python -m src.queue_health`) in PR #22, and the explicit-class change with
    per-review provenance (D8) in PR #23. The owner decided D1, D2, D3 and D7 as
-   proposed on 5 December. In review: Phase 1's backtest and its
-   [development record](evaluation/triage_backtest/development_summary.md). On the
-   development evaluation half the policy calls 4,644 of 4,697 reference alerts likely
-   attacks, with no false alarm, and none likely benign, so the escape-share bound has
-   no evidence and, under the pre-registered rule, the policy cannot ship whatever the
-   shift arm shows. Whether to run the shift part on KDDTest+ anyway is the owner's
-   call after review.
-4. **Dependencies (E2, E9, E4, E5):** triage the 60 advisories (the Pillow set needs a
-   Streamlit release that accepts Pillow 13; the LangChain set needs a stack migration),
-   lock every installed package, scan the image and add a container smoke test.
+   proposed on 5 December. Phase 1's backtest and its
+   [development record](evaluation/triage_backtest/development_summary.md) merged in
+   PR #24. On the development evaluation half the policy calls 4,644 of 4,697
+   reference alerts likely attacks, with no false alarm, and none likely benign, so
+   the escape-share bound has no evidence and the pre-registered rule blocks
+   shipping. **Closed by the owner on 6 December as no-ship:** KDDTest+ was not
+   scored for this policy, Phase 2 does not proceed, and Phase 0's queue panel is the
+   triage feature.
+4. **Dependencies (E2, E9, E4, E5):** in review (6 December): the LangChain/LangGraph
+   stack moves to the 1.x releases, which clears its 18 advisories, and the CI audit
+   becomes blocking through `scripts/audit_dependencies.py`, which runs
+   `pip-audit --strict` and rejects incomplete or inconsistent reports. The 42
+   remaining advisories are all in Pillow 12.3.0, fixable only in Pillow 13, which
+   needs Python 3.11+. Streamlit 1.67.0 and 1.68.0 allow Pillow 13 but also need
+   Python 3.11+, and the 1.62.0 pin blocks it. The owner accepted the 42 until
+   6 March 2027 in `pip-audit-accepted.txt`, with a scoped reachability note. Next:
+   - **Pillow exit:** test Streamlit 1.67 or later with Pillow 13 on Python 3.11 and
+     later (CI's 3.11 and 3.12 jobs, the Docker image's `python:3.11` base and the
+     browser suite), keep Python 3.10 on Streamlit 1.62 and Pillow 12.3, and narrow
+     the acceptance to that resolution. A resolution check on 6 December (uv, with
+     Streamlit 1.68.0 for 3.11+ and the current web constraints) gave Pillow 13.0.0 on
+     3.11 and 3.12, and `pip-audit --strict` reported no advisories for those pins.
+     Nothing was installed or tested on that resolution. Dropping Python 3.10 support
+     is an owner decision, not part of this step.
+   - Then lock every installed package (E9), scan the image (E4) and add a container
+     smoke test (E5).
 5. **Figma foundations (27-31)** when quota permits; recheck item 6.
 6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
 

@@ -3,11 +3,13 @@
 confluent-kafka==2.15.0
 imbalanced-learn==0.12.4
 joblib==1.5.2
-langchain-anthropic==0.2.4
-langchain-core==0.3.63
-langchain-ollama==0.2.0
-langchain-openai==0.2.8
-langgraph==0.2.53
+# LangChain/LangGraph 1.x (6 December 2026): clears all 18 advisories reported for the
+# 0.2/0.3 pins. LangGraph 1.x takes the system prompt as `prompt=` (src/agent.py).
+langchain-anthropic==1.7.10
+langchain-core==1.7.7
+langchain-ollama==1.1.0
+langchain-openai==1.7.4
+langgraph==1.2.25
 matplotlib==3.9.2
 numpy==1.26.4
 pandas==2.2.3

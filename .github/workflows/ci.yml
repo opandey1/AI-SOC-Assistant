@@ -38,13 +38,11 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
 
-      # pip-audit exits non-zero whenever advisories are found; --strict only governs
-      # dependency-collection failures, so omitting it does NOT make this report-only.
-      # continue-on-error is what keeps the step non-blocking. See README.md
-      # "Dependency advisories" for the outstanding set and why it is not yet cleared.
+      # Blocking: fails on any advisory not reviewed and accepted in
+      # pip-audit-accepted.txt, and on every run after that list's review-by date.
+      # See README.md "Dependency advisories" for what is accepted and why.
       - name: Audit dependencies for known vulnerabilities
-        run: python -m pip_audit --requirement requirements.txt --progress-spinner off
-        continue-on-error: true
+        run: python -m scripts.audit_dependencies --requirement requirements.txt
 
       - name: Check formatting (black)
         run: python -m black --check streamlit_app.py src tests browser_tests scripts
