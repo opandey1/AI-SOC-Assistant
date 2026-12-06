@@ -646,8 +646,14 @@ Each phase is its own reviewed change.
 1. **Phase 0**: queue counts and aging only. Merged in PR #22.
 2. **Phase 1** after D2: the development part, its review and the owner's approval
    line, then the shift part and the owner's commit of its shift record. Implemented
-   in `scripts/backtest_triage.py` and `src/triage_assessor.py`; the development
-   record is in `docs/evaluation/triage_backtest/`.
+   in `scripts/backtest_triage.py` and `src/triage_assessor.py` (PR #24); the
+   development record is in `docs/evaluation/triage_backtest/`.
+   - **Closed by the owner on 6 December: no-ship.** On the development evaluation
+     half the policy called no alert likely benign, so the escape-share bound had no
+     evidence and the pre-registered rule blocks shipping. No approval line was
+     committed and KDDTest+ was not scored for this policy. Phase 2 and Phase 3 do
+     not proceed for it; Phase 0's queue panel remains the triage feature. A
+     different assessor would be a new design with its own pre-registration.
 3. **Phase 2** only when all of these hold: the ship rule passed on a binding shift
    result; the explicit-class change has landed with its provenance mechanism (D8);
    and an evaluator boundary exists (D9). It then adds the assessor, its

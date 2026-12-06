@@ -349,46 +349,51 @@ functional/layout checks, not model-quality or pixel-diff benchmarks. See the
 
 ### Dependency advisories
 
-CI also runs a dependency audit, deliberately **non-blocking**:
+CI runs a **blocking** dependency audit through a reviewed gate:
 
 ```bash
-python -m pip_audit --requirement requirements.txt
+python -m scripts.audit_dependencies
 ```
 
-On 26 November 2026 it reported **60 known advisories across 8 packages** (pip-audit
-2.7.3, Python 3.10 resolution of `requirements.txt`). An August 2026 run reported 17,
-all in the LangChain/LangGraph stack. They are reported rather than silently
-suppressed, and the position is stated plainly rather than implied:
+It runs `pip-audit --strict` on `requirements.txt` and fails on any advisory that is
+not accepted in [`pip-audit-accepted.txt`](pip-audit-accepted.txt), where an
+acceptance covers one package and one advisory ID or alias. It also fails when
+pip-audit cannot audit a dependency or returns a report that is incomplete or
+contradicts its exit status, and on every run after the list's review-by date
+(6 March 2027), so acceptances cannot quietly become permanent. On 6 December 2026
+the Python 3.10, 3.11 and 3.12 resolutions reported the same set:
 
-- **Not yet triaged for reachability.** No per-advisory assessment has been done, so
-  this is an open risk, not a cleared one.
-- **Pillow 12.3.0: 42 advisories, on the default install path.** Streamlit and
-  Matplotlib depend on Pillow; the console has no image upload and the project code
-  does not import Pillow directly. Every one is fixed only in Pillow 13.0.0, which
-  Streamlit 1.62.0 excludes (`pillow<13`), so clearing them needs a Streamlit release
-  that accepts Pillow 13.
-- **LangChain/LangGraph stack: 18 advisories across 7 packages** (4 pinned directly,
-  3 transitive). `src/agent.py` imports `langchain`, `langgraph`, and `requests` lazily,
-  inside the functions that use them, and a template-mode ticket run imported none of
-  the affected packages (checked by asserting `sys.modules`). That observation covers
-  the default template path in that run only; it does not establish which vulnerable
-  paths are reachable, so this set also remains untriaged.
-- **Upgrade scope is unassessed, not blocked.** An earlier version of this section
-  claimed the pinned `create_react_agent(..., state_modifier=...)` signature blocked any
-  upgrade. That was measured and is wrong. On `langgraph` 0.3.15 with
-  `langgraph-prebuilt` 0.1.8, `state_modifier` is no longer in the published signature —
-  it is `prompt` — but passing `state_modifier` still constructs a working graph through
-  a compatibility path, so both pinned tests would continue to pass. A partial upgrade to
-  0.3.15 is therefore feasible and clears one advisory. Clearing the remaining set needs
-  a broader LangChain/LangGraph migration across `langchain-core`, `langsmith` and the
-  checkpoint packages, which has **not** been triaged. The reason this project has not
-  upgraded is unassessed migration scope, not a proven blocker.
+- **LangChain/LangGraph: cleared.** The 18 advisories reported for the 0.2/0.3 pins
+  (across `langchain-core`, `langgraph`, `langgraph-checkpoint`, `langgraph-sdk`,
+  `langsmith`, `langchain-openai` and `langchain-anthropic`) are gone after moving to
+  the 1.x releases. LangGraph 1.x takes the system prompt as `prompt=` (it removed
+  `state_modifier`); `create_react_agent` is deprecated there in favour of
+  `langchain.agents.create_agent` but still supported. No real LLM was called while
+  testing this (no API keys or Ollama here); the tests drive the real graph with a
+  local chat model.
+- **Pillow 12.3.0: 42 advisories, accepted until 6 March 2027.** Every one is fixed
+  only in Pillow 13.0.0, which needs Python 3.11 or later. Streamlit 1.67.0 and 1.68.0
+  allow Pillow 13 (`pillow<14`) and also need Python 3.11 or later; the pinned 1.62.0,
+  like every release up to 1.66.0, requires `pillow<13`. So every supported
+  resolution, including the Docker image's Python 3.11, installs Pillow 12.3.0 today.
+  - The advisories concern Pillow processing crafted images, fonts or PDF files. A
+    static inspection on 6 December found no console path that passes
+    analyst-supplied images to Pillow: the console has no file upload, `st.image` or
+    camera input; the project imports Pillow directly only in
+    `scripts/generate_readme_assets.py`, on local files; and Matplotlib, which writes
+    images through Pillow, runs only in the offline evaluation scripts. That is the
+    scope of the check, not a guarantee: Pillow's use inside Streamlit and other
+    dependencies was not traced.
+  - Exit plan ([project status](docs/project_status.md), Next Work 4): test Streamlit
+    1.67 or later with Pillow 13 on Python 3.11 and later, then narrow the acceptance
+    to the Python 3.10 resolution, which cannot install Pillow 13. Dropping Python
+    3.10 support is a separate owner decision.
 
-The audit is non-blocking because `continue-on-error: true` is set on the CI step.
-`pip-audit` exits non-zero whenever advisories are found regardless of `--strict`;
-`--strict` governs dependency-*collection* failures, not vulnerability reporting. Making
-the step blocking would fail every build until the migration and the Pillow upgrade
-above are done.
+Upgrading an existing environment from the 0.x pins: pip can delete files that
+`langgraph-prebuilt` installed while it removes the old `langgraph`, and then
+`from langgraph.prebuilt import create_react_agent` fails. Use a fresh virtual
+environment, or run `pip install --force-reinstall --no-deps langgraph-prebuilt==1.1.3`
+after upgrading.
 
 ## Repository Structure
 
@@ -417,11 +422,13 @@ scripts/
   generate_readme_assets.py   terminal GIF and ticket-preview generator
   generate_evolution_pdf.py   two-page engineering evolution brief generator
   download_unsw_nb15.py       checksum-verified external dataset downloader
+  audit_dependencies.py       blocking pip-audit gate with reviewed acceptances
 streamlit_app.py  analyst triage, review queue, and model operations console
 .streamlit/config.toml  dark console theme applied to Streamlit's own widgets
 tests/            pytest unit tests for ingestion, preprocessing, SHAP, tickets, and console rendering
 browser_tests/    Playwright console checks against isolated app copies
 constraints-web.txt  pinned Streamlit web-stack versions for local, CI and Docker installs
+pip-audit-accepted.txt  reviewed, dated acceptances for advisories fixable only upstream
 notebooks/
   AI_Powered_SOC_Assistant.ipynb
 docs/             architecture, sample ticket, and protocol-scoped evaluation artifacts
@@ -480,7 +487,7 @@ The separate Agentic-SOC and Unified SOC design work is not yet published as a G
 
 **Challenge:** Modern tool-calling workflows benefit from clearer state handling and more reliable agent execution.
 
-**Fix:** The agent layer uses `langgraph.prebuilt.create_react_agent` with the `state_modifier` system-prompt argument supported by the pinned LangGraph release.
+**Fix:** The agent layer uses `langgraph.prebuilt.create_react_agent` and passes the system prompt as `prompt=`, the argument in the pinned LangGraph 1.x release (earlier releases used `state_modifier`, which 1.x removed). LangGraph 1.x marks `create_react_agent` deprecated in favour of `langchain.agents.create_agent`; it is still supported.
 
 **Win:** The orchestration layer is more maintainable and better aligned with current LangChain/LangGraph patterns.
 

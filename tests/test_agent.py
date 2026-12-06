@@ -85,7 +85,7 @@ def test_generate_incident_ticket_routes_template_provider_without_llm():
     assert "1. Incident Summary" in ticket
 
 
-def test_build_agent_uses_pinned_langgraph_api_without_external_tools(monkeypatch):
+def test_build_agent_passes_the_system_prompt_with_the_pinned_langgraph_api(monkeypatch):
     calls = {}
     fake_llm = object()
     expected_agent = object()
@@ -100,17 +100,21 @@ def test_build_agent_uses_pinned_langgraph_api_without_external_tools(monkeypatc
     monkeypatch.setattr("langgraph.prebuilt.create_react_agent", fake_create_react_agent)
 
     assert build_agent("ollama") is expected_agent
-    assert calls == {
-        "llm": fake_llm,
-        "tools": [],
-        "kwargs": {"state_modifier": SYSTEM_PROMPT},
-    }
+    # LangGraph 1.x removed ``state_modifier``; the system prompt is ``prompt``.
+    assert calls == {"llm": fake_llm, "tools": [], "kwargs": {"prompt": SYSTEM_PROMPT}}
 
 
-def test_pinned_langgraph_constructs_real_empty_tool_graph_without_network(monkeypatch):
+def test_pinned_langgraph_runs_a_real_empty_tool_graph_without_network(monkeypatch, caplog):
+    """The real pinned LangGraph graph is built and invoked end to end with a local
+    chat model: the system prompt reaches the model first, the untrusted evidence
+    arrives as the user message, and a reply that is not a valid ticket falls back to
+    the deterministic template."""
+
     from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_core.messages import AIMessage
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
+
+    seen = []
 
     class NoNetworkChatModel(BaseChatModel):
         @property
@@ -122,13 +126,32 @@ def test_pinned_langgraph_constructs_real_empty_tool_graph_without_network(monke
             return self
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            seen.append(list(messages))
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content="unused"))])
 
     monkeypatch.delenv("SOC_ENABLE_THREAT_INTEL", raising=False)
     monkeypatch.setattr("src.agent.initialize_llm", lambda provider: NoNetworkChatModel())
 
     graph = build_agent("ollama")
-    assert callable(graph.invoke)
+    when = "2026-12-06T09:00:00+00:00"
+    with caplog.at_level(logging.WARNING, logger="src.agent"):
+        ticket = generate_incident_ticket(
+            SAMPLE_BUNDLE,
+            src_ip="192.168.1.47",
+            provider="ollama",
+            agent_executor=graph,
+            timestamp=when,
+        )
+
+    assert len(seen) == 1
+    system, user = seen[0]
+    assert isinstance(system, SystemMessage) and system.content == SYSTEM_PROMPT
+    assert isinstance(user, HumanMessage) and "<BEGIN_ANALYSIS_DATA>" in user.content
+    assert "llm_ticket_rejected provider=ollama" in caplog.text
+    assert "reason=provider_error" not in caplog.text  # the graph ran; the reply was rejected
+    assert ticket == generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider="template", timestamp=when
+    )
 
 
 def test_build_agent_only_enables_threat_intelligence_by_explicit_opt_in(monkeypatch):

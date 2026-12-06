@@ -356,9 +356,10 @@ def build_agent(
     if threat_intel_enabled:
         tools = [tool(lookup_ip_reputation), tool(lookup_cve)]
 
-    # ``state_modifier`` is the system-prompt parameter supported by pinned
-    # langgraph==0.2.53. ``prompt`` belongs to later LangGraph releases.
-    return create_react_agent(llm, tools, state_modifier=SYSTEM_PROMPT)
+    # LangGraph 1.x takes the system prompt as ``prompt`` (``state_modifier`` was
+    # removed). ``create_react_agent`` is deprecated there in favour of
+    # ``langchain.agents.create_agent`` but still supported.
+    return create_react_agent(llm, tools, prompt=SYSTEM_PROMPT)
 
 
 def _percent(value: float | int | None) -> str:
