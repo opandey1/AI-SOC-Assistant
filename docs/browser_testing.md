@@ -395,6 +395,11 @@ or later, so Streamlit 1.68 ran through a **test-only shim**:
   were installed with `--ignore-requires-python`.
 - Compiled packages used their newest releases with 3.10 wheels, for example Pillow
   12.3.0, PyArrow 25.0.1 and SciPy 1.15.3.
+  - That substitution hid a real failure. The first CI run resolved PyArrow 26.0.1,
+    which refuses NumPy 1.x at import. It failed 35 unit tests on 3.11 and 3.12, and
+    the Chromium job timed out at 20 minutes.
+  - PyArrow is now pinned at 25.0.1, so the shim and CI run the same version. Of the
+    packages this change upgrades, only Pillow (13.0.0 in CI) still differs here.
 - A startup module backfilled the 3.11 standard-library names those packages use:
   `enum.StrEnum` and `global_enum`, `typing.Self` and related names, `datetime.UTC`,
   `tomllib`, `ast.TryStar` and the exception-group builtins.
@@ -408,3 +413,37 @@ Results:
 
 This is not evidence for CPython 3.11 or 3.12 or for Chrome for Testing; CI's runs
 are.
+
+## Candidate Workflow Follow-Up - 6 December 2026
+
+Codex's full Chromium 153 run failed the candidate workflow once at 390 px, and the
+single-case rerun passed. After a Model visit, the test returned to the review queue,
+chose All and clicked the first row without waiting for that ticket.
+
+- **Mechanism.** Leaving the Model workspace while its run is still going interrupts
+  that run. Streamlit then never clears the review queue's widget state, so the queue
+  comes back with its old filter and its old selection (Ticket #1).
+  - The row click asks for Ticket #5. Until that rerun starts, Ticket #1's form is
+    still shown and nothing is stale, so the generic waits pass at once.
+  - The review steps then act on Ticket #1's form.
+- **Fix (test only).**
+  - A new `all_tickets()` helper waits for the Model run to finish before switching
+    back. It uses Streamlit's own `data-test-script-state` hook through `idle()` in
+    `test_console.py`, then requires "No ticket selected" after choosing All.
+  - Every selection in the scenario now names its ticket (`select_ticket(..., ticket=N)`),
+    so the helper waits for that ticket's card and form.
+  - The checked-state and stored-review assertions are unchanged.
+
+Verification, local Python 3.10.12 shim and Chromium 158 (see the Streamlit 1.68
+follow-up):
+
+- Two app copies, not committed, slow the app down:
+  - The first keeps the first Model run after each arrival busy for 1 s.
+  - The second delays each selected ticket's form by 0.4 s.
+- On the first copy, the old steps failed at all four widths, and in three of them
+  review 11 was saved on ticket 1 instead of ticket 5. The new steps passed at all
+  four widths, with reviews 11 and 12 on ticket 5.
+- On the second copy, the new candidate workflow and the review-validation case
+  passed at all four widths.
+- On the unmodified app, the full suite passed (27 cases, 24 clean console reports),
+  and the candidate workflow passed again at all four widths.

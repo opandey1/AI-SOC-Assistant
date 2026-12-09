@@ -8,6 +8,7 @@ from playwright.sync_api import expect
 from browser_tests.test_console import (
     analyze,
     disposition,
+    idle,
     layout,
     open_governance,
     rows,
@@ -34,6 +35,19 @@ def stored_reviews(console):
     )
 
 
+def all_tickets(page):
+    """Return from the Model workspace to the full review queue with no ticket selected.
+
+    Wait for the Model run to finish first. Leaving while it still runs can bring the
+    queue back with its old filter and selected ticket, so the next row click would
+    leave the old ticket's form in place for the review steps to use.
+    """
+    idle(page)
+    select(page, "Review queue")
+    select(page, "All", scope=page.locator(".st-key-review_state"))
+    expect(page.get_by_text("No ticket selected", exact=True)).to_be_visible()
+
+
 def test_real_candidate_promotion_and_rollback(console):
     page = console.page
     first_reviews = [
@@ -42,8 +56,8 @@ def test_real_candidate_promotion_and_rollback(console):
     for _ in range(5):
         analyze(page, alert=True)
     select(page, "Review queue")
-    for _ in range(5):
-        select_ticket(page)
+    for ticket in range(5, 0, -1):  # the newest unreviewed ticket is always the first row
+        select_ticket(page, ticket=ticket)
         disposition(page, "False positive")
         select(page, "DOS", scope=page.locator(".st-key-review_corrected_class"))
         page.get_by_role("textbox", name="Analyst", exact=True).fill("synthetic-browser-analyst")
@@ -55,8 +69,7 @@ def test_real_candidate_promotion_and_rollback(console):
     open_governance(page)
     expect(page.get_by_text("5 awaiting agreement", exact=False)).to_be_visible()
     layout(console, "awaiting-second-review")
-    select(page, "Review queue")
-    select(page, "All", scope=page.locator(".st-key-review_state"))
+    all_tickets(page)
     for index in range(5):
         select_ticket(page, index=index, ticket=5 - index)
         disposition(page, "False positive")
@@ -71,9 +84,8 @@ def test_real_candidate_promotion_and_rollback(console):
     ]
     select(page, "Model")
     expect(page.locator(".st-key-retrain_model button")).to_be_enabled()
-    select(page, "Review queue")
-    select(page, "All", scope=page.locator(".st-key-review_state"))
-    select_ticket(page)
+    all_tickets(page)
+    select_ticket(page, ticket=5)
     disposition(page, "False positive")
     select(page, "NORMAL", scope=page.locator(".st-key-review_corrected_class"))
     page.get_by_role("textbox", name="Analyst", exact=True).fill("second-browser-analyst")
@@ -86,9 +98,8 @@ def test_real_candidate_promotion_and_rollback(console):
     open_governance(page)
     expect(page.get_by_text("1 conflicting", exact=False)).to_be_visible()
     layout(console, "conflict-held-out")
-    select(page, "Review queue")
-    select(page, "All", scope=page.locator(".st-key-review_state"))
-    select_ticket(page)
+    all_tickets(page)
+    select_ticket(page, ticket=5)
     disposition(page, "False positive")
     select(page, "DOS", scope=page.locator(".st-key-review_corrected_class"))
     page.get_by_role("textbox", name="Analyst", exact=True).fill("second-browser-analyst")

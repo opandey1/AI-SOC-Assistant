@@ -30,6 +30,15 @@ def settled(page):
     page.evaluate("() => document.fonts.ready")
 
 
+def idle(page):
+    """Wait for the script run in progress to finish, via Streamlit's own test hook.
+
+    Call it only once the run has visibly started: the attribute changes to "running"
+    about 0.1 s after a click, not at the click.
+    """
+    expect(page.get_by_test_id("stApp")).to_have_attribute("data-test-script-state", "notRunning")
+
+
 def open_governance(page):
     page.get_by_text("Feedback governance", exact=True).click()
     expect(page.get_by_role("button", name=re.compile(r"Download cohort audit$"))).to_be_visible()
