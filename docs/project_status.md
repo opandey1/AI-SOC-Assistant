@@ -13,7 +13,7 @@ snapshot; earlier task-level evidence stays in the task records linked at the en
 | GitHub Actions | PRs #4–#7 merged by the owner on 25–26 November. All jobs green after PR #5 (owner-confirmed) and on PR #6 [run 45666223921](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45666223921) and PR #7 [run 45676311393](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45676311393) (Codex read the logs; PR #7's Chromium job reported 23 passed) | Two Chromium failures were diagnosed from CI logs and fixed: font serving after PR #4 merged (fixed in PR #5), and a download-triggered rerun on PR #6's own run (fixed before merge). |
 | Browser suite | 27 Chromium cases: 20 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, plus 3 readiness checks; blocking CI job | Last full local run: all 27 passed on 6 December on Streamlit 1.68 through a test-only Python 3.10 shim with Chromium 158 ([follow-up](browser_testing.md#streamlit-168-follow-up---6-december-2026)); not a run on Python 3.11+. Synthetic fixtures, not a quality benchmark. |
 | Real-data candidate check | Two governed candidates trained on KDDTrain+ and evaluated on KDDTest+ on 25 November; both rejected | Each added five correct corrections whose own predictions stayed the same. Each lowered accuracy and some class recalls while raising macro F1, so the zero-tolerance check rejected both. See [real-data review evidence](candidate_governance.md#real-data-review-evidence). Open under E3. |
-| Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). Streamlit 1.68.0; [web-stack constraints](../constraints-web.txt) pin 7 ASGI packages for local installs, CI and Docker | Streamlit 1.66 made `httptools` optional, so it is no longer installed or pinned. Other transitive dependencies still float (E9). |
+| Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). Streamlit 1.68.0; [web-stack constraints](../constraints-web.txt) pin 7 ASGI packages for local installs, CI and Docker | Streamlit 1.66 made `httptools` optional, so it is no longer installed or pinned. Pillow (13.0.0) and PyArrow (25.0.1; 26 refuses NumPy 1.x at import, and NumPy stays 1.26.4) are pinned directly. Other transitive dependencies still float (E9). |
 | Dependency advisories | `pip-audit` 2.7.3 `--strict` on 6 December, uv-pinned Python 3.11 and 3.12 resolutions of `requirements.txt`: none in 93 packages each | On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
 | Figma access | Last attempt on 9 October hit the Starter-plan quota | Not retried since. No drawing changes or inferred closures. |
 | Evolution brief | Dated 155-test checkpoint | Not regenerated; this record holds the current numbers. |
@@ -168,10 +168,15 @@ included in its commits.
    pinned directly, so upgraded environments get it too, and the acceptance list is
    empty. Two browser-test checks follow Streamlit DOM changes
    ([follow-up](browser_testing.md#streamlit-168-follow-up---6-december-2026)). This
-   sandbox has no Python 3.11, so the local runs used a test-only shim on 3.10; CI's
-   3.11/3.12 jobs, the Chrome for Testing job and the Docker build are the first runs
-   on real interpreters. Next: lock every installed package (E9), scan the image (E4)
-   and add a container smoke test (E5).
+   sandbox has no Python 3.11, so the local runs used a test-only shim on 3.10.
+   - The PR's first CI run failed. 35 unit tests failed on 3.11 and 3.12 with
+     `pyarrow requires NumPy 2.0 or newer, found 1.26.4`, and the Chromium job timed
+     out at 20 minutes.
+   - Streamlit 1.68 allows PyArrow 26, which refuses NumPy 1.x at import without
+     declaring it. The shim had used PyArrow 25.0.1, which hid this.
+   - PyArrow is now pinned at 25.0.1, the version PR #25 ran on.
+   Next: lock every installed package (E9), so an undeclared constraint like this
+   cannot reach CI unpinned; scan the image (E4); and add a container smoke test (E5).
 5. **Figma foundations (27-31)** when quota permits; recheck item 6.
 6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
 
