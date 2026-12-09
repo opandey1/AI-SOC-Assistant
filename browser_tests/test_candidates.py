@@ -136,6 +136,10 @@ def test_real_candidate_promotion_and_rollback(console):
     expect(
         page.get_by_role("checkbox", name="Confirm active-model change", exact=True)
     ).not_to_be_checked()
+    # The checkbox key includes the registry generation, so the post-promotion run adds a
+    # new checkbox. Streamlit 1.67+ keeps the old one mounted (stale, checked, same label)
+    # until that run ends; the unchecked box shows the run has started, so wait for it.
+    idle(page)
     active, previous, generation = selection(console)
     assert active and previous is None and generation == 1
     expect(promote).to_be_disabled()
@@ -147,6 +151,7 @@ def test_real_candidate_promotion_and_rollback(console):
     expect(
         page.get_by_role("checkbox", name="Confirm active-model change", exact=True)
     ).not_to_be_checked()
+    idle(page)  # as after promotion: the generation, and so the checkbox key, changed
     assert selection(console) == (None, active, 2)
     layout(console, "candidate-rollback")
     with sqlite3.connect(

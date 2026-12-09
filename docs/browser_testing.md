@@ -447,3 +447,33 @@ follow-up):
   passed at all four widths.
 - On the unmodified app, the full suite passed (27 cases, 24 clean console reports),
   and the candidate workflow passed again at all four widths.
+
+## Candidate Promotion Follow-Up - 9 December 2026
+
+CI's Chromium job on `76bc36a` (Python 3.12, Chrome for Testing) passed 26 cases and
+failed the candidate workflow at 320 px. After the promotion, the label click
+`get_by_text("Confirm active-model change")` hit a strict-mode violation: the text
+matched two `<p>` elements.
+
+- **Mechanism.** The confirmation checkbox's key includes the registry generation,
+  so the run after a promotion or rollback renders a new checkbox.
+  - Since 1.67, Streamlit keeps the old keyed checkbox mounted, checked, until that
+    run ends: its container has `data-stale="true"` and `data-retained="true"`.
+  - Two labels with the same text exist for the rest of the run. The test clicked
+    the label without waiting for the run to finish.
+- **Fix (test only).** After the promotion and after the rollback, once the unchecked
+  checkbox shows that the new run has started, the test calls `idle()` and waits for
+  that run to end.
+
+Verification, local Python 3.10.12 shim and Chromium 158:
+
+- An app copy (not committed) kept every Model run busy for 1 s after rendering.
+  - `76bc36a`'s steps failed at all four widths, at the same click and with the same
+    strict-mode error as CI.
+  - The new steps passed at all four widths. At the click there was one label, not
+    stale, and the app was idle.
+- A second copy kept every review-queue run busy for 1 s. The candidate workflow
+  (1440 and 320 px) and the review-validation case (1440 px) passed with no other
+  duplicate-element failure.
+- On the unmodified app, the full suite passed (27 cases, 24 clean console reports),
+  and three further runs of the candidate workflow at 320 and 390 px passed.
