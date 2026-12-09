@@ -51,6 +51,20 @@ def test_a_malformed_accepted_list_is_rejected(text, message):
         audit.parse_accepted(text)
 
 
+def test_an_empty_list_needs_no_review_date_and_accepts_nothing(monkeypatch, tmp_path, capsys):
+    assert audit.parse_accepted("# nothing accepted\n") == (None, set())
+
+    late = "2030-01-01"  # no review date applies to an empty list
+    status, _ = _run_with(monkeypatch, tmp_path, _report(), 0, accepted_text="", today=late)
+    assert status == 0
+    assert "0 advisories reported; 0 accepted; 0 unaccepted." in capsys.readouterr().out
+
+    reported = _report(("pillow", "PYSEC-2026-1", []))
+    status, _ = _run_with(monkeypatch, tmp_path, reported, accepted_text="", today=late)
+    assert status == 1
+    assert "Unaccepted advisory: pillow 1.0 PYSEC-2026-1" in capsys.readouterr().out
+
+
 def test_an_advisory_is_accepted_only_for_its_own_package():
     _, accepted = audit.parse_accepted(ACCEPTED_TEXT)
     report = _report(
@@ -68,9 +82,11 @@ def test_an_advisory_is_accepted_only_for_its_own_package():
     ]
 
 
-def _run_with(monkeypatch, tmp_path, report, returncode=1, stdout=None, **args):
+def _run_with(
+    monkeypatch, tmp_path, report, returncode=1, stdout=None, accepted_text=ACCEPTED_TEXT, **args
+):
     accepted = tmp_path / "accepted.txt"
-    accepted.write_text(ACCEPTED_TEXT, encoding="utf-8")
+    accepted.write_text(accepted_text, encoding="utf-8")
     calls = []
 
     def fake_run(command, **kwargs):
@@ -176,8 +192,6 @@ def test_acceptances_expire_at_their_review_date(monkeypatch, tmp_path, capsys):
     assert _run_with(monkeypatch, tmp_path, accepted_only, today="2027-03-06")[0] == 0
 
 
-def test_the_committed_list_accepts_only_pillow_advisories():
-    review_by, accepted = audit.parse_accepted(audit.ACCEPTED.read_text(encoding="utf-8"))
-    assert {package for package, _ in accepted} == {"pillow"}
-    assert len(accepted) == 42
-    assert review_by == date(2027, 3, 6)
+def test_the_committed_list_accepts_nothing():
+    # A new acceptance is a reviewed decision; update this test with it.
+    assert audit.parse_accepted(audit.ACCEPTED.read_text(encoding="utf-8")) == (None, set())

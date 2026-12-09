@@ -13,9 +13,18 @@ langgraph==1.2.25
 matplotlib==3.9.2
 numpy==1.26.4
 pandas==2.2.3
+# Pinned directly (Python 3.11+): Streamlit and Matplotlib also accept Pillow 12.3.0, so
+# without this an existing environment keeps it and its 42 advisories on upgrade.
+pillow==13.0.0
+# Pinned directly: PyArrow 26, the newest that Streamlit 1.68 allows, refuses NumPy 1.x
+# at import ("pyarrow requires NumPy 2.0 or newer") without declaring it, so pip pairs
+# it with numpy 1.26.4 above. 25.0.1 is the version PR #25 ran on 3.11 and 3.12.
+pyarrow==25.0.1
 requests==2.34.2
 scikit-learn==1.5.2
 seaborn==0.13.2
 shap==0.46.0
-# 1.62.0 fixes static font responses with newer Starlette gzip middleware.
-streamlit==1.62.0
+# Python 3.11+ only. 1.68.0 allows Pillow 13, which fixes the 42 advisories in Pillow
+# 12.3; 1.62.0 and later serve static fonts correctly with newer Starlette gzip
+# middleware.
+streamlit==1.68.0
