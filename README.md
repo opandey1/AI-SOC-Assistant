@@ -313,6 +313,57 @@ Dashboard tickets and retrained model artifacts persist in the named `soc-state`
 
 Pulling an image or model requires network access. After those artifacts are present locally, the pipeline prompt is sent only to the Ollama service configured in Compose. Do not enable `SOC_ENABLE_THREAT_INTEL` if the deployment must avoid external API calls.
 
+### Container image checks
+
+After building the image, CI checks that it runs and scans it for known vulnerabilities.
+Both checks need Docker. To run them locally:
+
+```bash
+docker build --pull --no-cache --tag ai-soc-assistant:ci .
+python -m scripts.smoke_test_container --image ai-soc-assistant:ci
+python -m scripts.scan_image --image ai-soc-assistant:ci
+```
+
+**Smoke test** ([`scripts/smoke_test_container.py`](scripts/smoke_test_container.py),
+needs Compose 2.24.4 or later). It runs the image through `docker-compose.yml` on the
+browser suite's synthetic dataset, as a separate Compose project in a temporary folder,
+and then removes that project's containers, network and volumes. Your own `data/`,
+tickets and models are never touched. It checks that:
+
+- the default service scores an event with networking disabled and stores the ticket in
+  its state volume;
+- the console, run through Streamlit's AppTest in the same offline service, scores an
+  event and stores a second ticket, and a third container lists both;
+- the dashboard service runs as a non-root user that can write to its state and model
+  volumes but not to the read-only dataset;
+- the dashboard server passes its health check and serves the console page and the
+  bundled font.
+
+AppTest runs the real console script without a browser. The Chromium suite covers the
+browser, on the same locked packages but outside Docker.
+
+**Image scan** ([`scripts/scan_image.py`](scripts/scan_image.py)). Grype scans a saved copy
+of the image. It runs from its own container image, pinned by digest, and gets no access
+to the Docker daemon. The scan is **blocking** for any vulnerability with a fix the
+image can take, unless it is accepted in [`image-scan-accepted.txt`](image-scan-accepted.txt).
+That file works like `pip-audit-accepted.txt`, with the same review-by date, and is
+empty. Vulnerabilities without such a fix are counted but don't fail the build. A Debian
+image always has some, most of which Debian has chosen not to fix in a stable release.
+
+Grype matches the Python interpreter by CPE, using NVD data, and NVD often lists a fix
+only for Python 3.13 or later. Python 3.11 can't take such a fix, so for CPE matches a
+fix counts only within the installed release line (3.11.x). CI keeps each run's full
+report for seven days.
+
+The Dockerfile installs Debian's security updates while building, because the base image
+can fall behind them. In December 2026, `python:3.11-slim` (built 24 November) still
+shipped glibc and OpenSSL versions that had high-severity fixes. The Dockerfile also
+removes `setuptools` and `wheel`, which the base image includes but nothing needs at
+runtime. Its copy of `setuptools` bundled old releases of `wheel` and `jaraco.context`
+with high-severity advisories. A cached local build keeps whatever updates it already
+has, hence `--pull --no-cache` above. To upgrade Grype, change the tag and the digest in
+`GRYPE_IMAGE` (`scripts/scan_image.py`) together.
+
 ### Tests
 
 ```bash
@@ -456,6 +507,9 @@ scripts/
   download_unsw_nb15.py       checksum-verified external dataset downloader
   audit_dependencies.py       blocking pip-audit gate with reviewed acceptances
   check_environment.py        compares an installation with the lock; pandas-to-PyArrow check
+  smoke_test_container.py     runs the Docker image through Compose and checks it works
+  container_checks.py         in-container checks for the smoke test, mounted read-only
+  scan_image.py               blocking Grype scan of the Docker image
 streamlit_app.py  analyst triage, review queue, and model operations console
 .streamlit/config.toml  dark console theme applied to Streamlit's own widgets
 tests/            pytest unit tests for ingestion, preprocessing, SHAP, tickets, and console rendering
@@ -464,11 +518,12 @@ requirements.in   packages the code uses directly
 requirements.txt  generated lock of every runtime package, for local, CI and Docker installs
 requirements-browser.txt  browser-test tools, never installed in the Docker image
 pip-audit-accepted.txt  reviewed, dated advisory acceptances (none at present)
+image-scan-accepted.txt reviewed, dated image-vulnerability acceptances (none at present)
 notebooks/
   AI_Powered_SOC_Assistant.ipynb
 docs/             architecture, sample ticket, and protocol-scoped evaluation artifacts
 .github/workflows/ci.yml   dependency checks, black, flake8, and pytest on Python 3.11-3.12;
-                           Chromium browser suite; non-root Docker build
+                           Chromium browser suite; non-root Docker build, smoke test and scan
 Dockerfile, docker-compose.yml
 ```
 
