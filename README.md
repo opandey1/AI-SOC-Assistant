@@ -104,10 +104,9 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-The install uses [web-stack constraints](constraints-web.txt) for Streamlit's ASGI
-dependencies. Local installs, CI, and Docker use the same constraints, recorded
-from [PR #5's green run](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45646186345).
-Refresh them with the full Python, Chromium, and Docker matrix.
+`requirements.txt` is a lock: it fixes every runtime package at one version, for local
+installs, CI and Docker alike. `python -m scripts.check_environment` tells you whether an
+environment matches it. To change a version, see [Updating dependencies](#updating-dependencies).
 
 On Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1` instead. Then place `KDDTrain+.txt` and `KDDTest+.txt` in `data/`; see [data/README.md](data/README.md) for the official source, reference checksums, and verification procedure.
 
@@ -317,8 +316,8 @@ Pulling an image or model requires network access. After those artifacts are pre
 ### Tests
 
 ```bash
-python -m pip install pytest==8.3.4 flake8==7.1.1 black==24.10.0 \
-  pytest-cov==6.0.0 pip-audit==2.7.3
+python -m pip install -c requirements.txt pytest==8.3.4 flake8==7.1.1 \
+  black==24.10.0 pytest-cov==6.0.0 pip-audit==2.7.3
 python -m black --check streamlit_app.py src tests browser_tests scripts
 python -m flake8 streamlit_app.py src tests browser_tests scripts
 python -m pytest --cov --cov-report=term-missing --cov-fail-under=70
@@ -335,7 +334,7 @@ data, saved models or secrets files.
 It covers Triage/JSON, replay, review saves and Model Operations at four widths.
 
 ```bash
-python -m pip install -r requirements-browser.txt
+python -m pip install -c requirements.txt -r requirements-browser.txt
 python -m playwright install chromium
 python -m pytest browser_tests --browser chromium --tracing retain-on-failure \
   --screenshot only-on-failure --output outputs/browser-qa \
@@ -355,13 +354,13 @@ CI runs a **blocking** dependency audit through a reviewed gate:
 python -m scripts.audit_dependencies
 ```
 
-It runs `pip-audit --strict` on `requirements.txt` and fails on any advisory that is
-not accepted in [`pip-audit-accepted.txt`](pip-audit-accepted.txt), where an
+It runs `pip-audit --strict` on the lock, `requirements.txt`, and fails on any advisory
+that is not accepted in [`pip-audit-accepted.txt`](pip-audit-accepted.txt), where an
 acceptance covers one package and one advisory ID or alias. It also fails when
-pip-audit cannot audit a dependency or returns a report that is incomplete or
-contradicts its exit status. A list with entries needs a review-by date, and the
-build fails on every run after it, so acceptances cannot quietly become permanent.
-The list is empty: on 6 December 2026 the Python 3.11 and 3.12 resolutions report no
+pip-audit cannot audit a dependency, leaves out a locked package, or returns a report
+that is incomplete or contradicts its exit status. A list with entries needs a
+review-by date, and the build fails on every run after it, so acceptances cannot
+quietly become permanent. The list is empty: on 11 December 2026 the lock reports no
 advisories.
 
 - **LangChain/LangGraph: cleared.** The 18 advisories reported for the 0.2/0.3 pins
@@ -376,17 +375,57 @@ advisories.
   13.0.0, which needs Python 3.11 or later, as does Streamlit 1.67, the first release
   that allows it (`pillow<14`). Python 3.10 reached end of life on 1 October 2026, so
   the owner dropped it on 6 December and Streamlit moved from 1.62.0 to 1.68.0.
-  `requirements.txt` pins `pillow==13.0.0` directly: Streamlit and Matplotlib still
-  accept 12.3.0, so without the pin, installing the requirements into an existing
-  environment would keep it. Fresh installs, upgraded environments and the Docker
-  image's Python 3.11 all get Pillow 13.0.0. The acceptance recorded for Pillow
-  12.3.0 earlier that day was removed.
+  `requirements.in` pins `pillow==13.0.0` directly, because Streamlit and Matplotlib
+  still accept 12.3.0. The acceptance recorded for Pillow 12.3.0 earlier that day was
+  removed.
+- **orjson: replaced.** On 11 December 2026 the audit reported four advisories for
+  `orjson` 3.13.0, its latest release (CVE-2026-111182, CVE-2026-111186, CVE-2026-111189
+  and CVE-2026-120506), and there is
+  [no patched release](https://blog.trailofbits.com/2026/12/10/unpatched-critical-vulnerabilities-in-orjson/).
+  Only `langgraph-sdk` and `langsmith` required it. The lock uses 0.4.16 and 0.16.11,
+  their first releases that depend on `meteorjson` instead: a fork in which Trail of Bits
+  says it fixed the flaws it found, with no advisory of its own. Trail of Bits will fix
+  security flaws in the fork only until 31 May 2027, so check before then what those two
+  packages use.
 
 Upgrading an existing environment from the 0.x pins: pip can delete files that
 `langgraph-prebuilt` installed while it removes the old `langgraph`, and then
 `from langgraph.prebuilt import create_react_agent` fails. Use a fresh virtual
 environment, or run `pip install --force-reinstall --no-deps langgraph-prebuilt==1.1.3`
 after upgrading.
+
+### Updating dependencies
+
+[`requirements.in`](requirements.in) lists the packages the code uses directly.
+`requirements.txt` is generated from it with [uv](https://docs.astral.sh/uv/); don't edit
+it by hand. In an activated Python 3.11 or 3.12 environment:
+
+```bash
+python -m pip install uv==0.13.14
+
+# after changing a pin in requirements.in
+python -m uv pip compile requirements.in --universal --python-version 3.11 \
+  --output-file requirements.txt
+
+# to move a package that requirements.in doesn't list, here langsmith
+python -m uv pip compile requirements.in --universal --python-version 3.11 \
+  --output-file requirements.txt --upgrade-package langsmith
+```
+
+uv keeps the versions already in `requirements.txt` unless your change rules them out, so
+the diff shows exactly what moves. (`--upgrade` moves everything at once.) Then:
+
+1. Review the diff. The comment under each package says what requires it.
+2. Install the lock into a **new** environment and run
+   `python -m scripts.check_environment --exact`. pip doesn't remove packages that have
+   left the lock, so an old environment can keep them, vulnerable ones included.
+3. Run the audit, the unit tests and the browser tests. Merge only when CI passes: it
+   repeats the comparison on Linux with Python 3.11 and 3.12 and inside the Docker image.
+
+The check also converts a pandas table to PyArrow, because `pip check` alone missed a
+PyArrow release that couldn't be imported beside NumPy 1.26. Linux is tested in CI and
+Windows was tested locally on Python 3.12; macOS versions are resolved but not tested. The
+lock fixes versions, not file hashes.
 
 ## Repository Structure
 
@@ -416,11 +455,14 @@ scripts/
   generate_evolution_pdf.py   two-page engineering evolution brief generator
   download_unsw_nb15.py       checksum-verified external dataset downloader
   audit_dependencies.py       blocking pip-audit gate with reviewed acceptances
+  check_environment.py        compares an installation with the lock; pandas-to-PyArrow check
 streamlit_app.py  analyst triage, review queue, and model operations console
 .streamlit/config.toml  dark console theme applied to Streamlit's own widgets
 tests/            pytest unit tests for ingestion, preprocessing, SHAP, tickets, and console rendering
 browser_tests/    Playwright console checks against isolated app copies
-constraints-web.txt  pinned Streamlit web-stack versions for local, CI and Docker installs
+requirements.in   packages the code uses directly
+requirements.txt  generated lock of every runtime package, for local, CI and Docker installs
+requirements-browser.txt  browser-test tools, never installed in the Docker image
 pip-audit-accepted.txt  reviewed, dated advisory acceptances (none at present)
 notebooks/
   AI_Powered_SOC_Assistant.ipynb
