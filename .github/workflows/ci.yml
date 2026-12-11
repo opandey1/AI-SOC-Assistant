@@ -129,6 +129,7 @@ jobs:
         run: docker compose config --quiet
 
       - name: Build image
+        id: build
         run: docker build --tag ai-soc-assistant:ci .
 
       - name: Confirm non-root runtime user
@@ -140,8 +141,10 @@ jobs:
           docker run --rm --volume "$PWD/scripts:/app/scripts:ro" ai-soc-assistant:ci \
             python -m scripts.check_environment --exact
 
-      # For the smoke test, which runs here on the runner and adds nothing to the image.
+      # For the smoke test and the scan below. Both run here on the runner and add nothing
+      # to the image.
       - name: Set up Python
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -151,3 +154,27 @@ jobs:
       # and the console server's health. See scripts/smoke_test_container.py.
       - name: Smoke-test the image as Compose runs it
         run: python -m scripts.smoke_test_container --image ai-soc-assistant:ci
+
+      # The scan's accepted list is read by the dependency audit's parser, which needs
+      # `packaging`.
+      - name: Install the scan check's one dependency
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python -m pip install -c requirements.txt packaging
+
+      # Blocking: fails on any vulnerability with a fix the image can take that is not
+      # accepted in image-scan-accepted.txt. Runs even if the smoke test failed, so both
+      # results show. See README.md "Container image checks".
+      - name: Scan the image for known vulnerabilities
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          python -m scripts.scan_image --image ai-soc-assistant:ci
+          --report outputs/image-scan/grype.json
+
+      - name: Upload the image scan report
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-scan
+          path: outputs/image-scan/
+          retention-days: 7
+          if-no-files-found: warn
