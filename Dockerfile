@@ -5,12 +5,23 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
+# Debian security updates published after the base image was built. CI scans the image
+# and fails on any vulnerability that has a fix (scripts/scan_image.py). A local build
+# reuses this layer from its cache: rebuild with --pull --no-cache to pick up new fixes.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes \
+    && apt-get dist-clean
+
 WORKDIR /app
 
 # Install dependencies first so the layer is cached across source changes.
+# The base image also ships setuptools and wheel. Every locked package installs from a
+# wheel and nothing imports them at runtime, so they are removed rather than left in the
+# image unpinned and unaudited.
 COPY requirements.txt ./
 RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.txt \
+    && python -m pip uninstall --yes setuptools wheel \
     && addgroup --system app \
     && adduser --system --ingroup app --home /home/app app
 
