@@ -8,7 +8,8 @@ The run fails when:
 - pip-audit reports an advisory that is not accepted;
 - the review-by date has passed, so every acceptance must be looked at again;
 - pip-audit itself fails or cannot audit a dependency, or its report is unreadable,
-  incomplete or contradicts its exit status.
+  incomplete or contradicts its exit status;
+- the report leaves out a package that the requirement file locks for this platform.
 
 Accepted entries that pip-audit no longer reports are listed so they can be removed.
 
@@ -24,6 +25,11 @@ import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from packaging.utils import canonicalize_name
+from packaging.version import Version
+
+from scripts.check_environment import read_lock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ACCEPTED = PROJECT_ROOT / "pip-audit-accepted.txt"
@@ -93,6 +99,25 @@ def check_report(report: Any, returncode: int) -> None:
         )
 
 
+def check_coverage(report: dict[str, Any], requirement: Path) -> None:
+    """Raise RuntimeError unless every package locked for this platform was audited.
+
+    The report must have passed check_report.
+    """
+
+    try:
+        locked = read_lock(requirement.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise RuntimeError(f"Cannot use {requirement.name} as a lock: {exc}") from exc
+    audited = {
+        (canonicalize_name(dependency["name"]), Version(dependency["version"]))
+        for dependency in report["dependencies"]
+    }
+    missing = sorted(f"{name} {version}" for name, version in locked.items() - audited)
+    if missing:
+        raise RuntimeError(f"pip-audit's report leaves out locked packages: {', '.join(missing)}")
+
+
 def unaccepted(report: dict[str, Any], accepted: set[tuple[str, str]]) -> list[str]:
     """Reported advisories that no accepted entry covers, as 'package version ID'.
 
@@ -122,7 +147,7 @@ def stale(report: dict[str, Any], accepted: set[tuple[str, str]]) -> list[str]:
 
 
 def run_pip_audit(requirement: Path) -> dict[str, Any]:
-    """pip-audit's JSON report for the requirement file, checked by check_report."""
+    """pip-audit's JSON report for the lock, checked by check_report and check_coverage."""
 
     command = [
         sys.executable,
@@ -131,6 +156,11 @@ def run_pip_audit(requirement: Path) -> dict[str, Any]:
         "--requirement",
         str(requirement),
         "--strict",  # stop with an error, not a skip, if a dependency cannot be audited
+        # Audit the lock's own lines. Otherwise pip-audit resolves them in a scratch
+        # environment and reports what pip would add there, which never includes
+        # `packaging`: installing `wheel` has already brought it in.
+        "--no-deps",
+        "--disable-pip",
         "--progress-spinner",
         "off",
         "--format",
@@ -148,6 +178,7 @@ def run_pip_audit(requirement: Path) -> dict[str, Any]:
             f"pip-audit (exit {result.returncode}) did not return a JSON report: {detail}"
         ) from exc
     check_report(report, result.returncode)
+    check_coverage(report, requirement)
     return report
 
 
