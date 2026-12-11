@@ -117,6 +117,9 @@ jobs:
   container-build:
     name: Build non-root container
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
 
     steps:
       - name: Check out repository
@@ -136,3 +139,15 @@ jobs:
         run: |
           docker run --rm --volume "$PWD/scripts:/app/scripts:ro" ai-soc-assistant:ci \
             python -m scripts.check_environment --exact
+
+      # For the smoke test, which runs here on the runner and adds nothing to the image.
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Runs the image through docker-compose.yml on synthetic data: offline scoring by the
+      # pipeline and the console, tickets kept in the named volume, non-root volume access
+      # and the console server's health. See scripts/smoke_test_container.py.
+      - name: Smoke-test the image as Compose runs it
+        run: python -m scripts.smoke_test_container --image ai-soc-assistant:ci
