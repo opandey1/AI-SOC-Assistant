@@ -1,0 +1,32 @@
+# The packages this project uses directly. requirements.txt is the lock generated from
+# this file: edit the pins here, then follow "Updating dependencies" in README.md.
+# Test and browser tools don't belong here; the Docker image installs this set.
+
+confluent-kafka==2.15.0
+imbalanced-learn==0.12.4
+joblib==1.5.2
+# LangChain/LangGraph 1.x (6 December 2026): clears all 18 advisories reported for the
+# 0.2/0.3 pins. LangGraph 1.x takes the system prompt as `prompt=` (src/agent.py).
+langchain-anthropic==1.7.10
+langchain-core==1.7.7
+langchain-ollama==1.1.0
+langchain-openai==1.7.4
+langgraph==1.2.25
+matplotlib==3.9.2
+numpy==1.26.4
+pandas==2.2.3
+# Pinned directly: Streamlit and Matplotlib also accept Pillow 12.3.0, which has 42
+# advisories. 13.0.0 needs Python 3.11 or later.
+pillow==13.0.0
+# Pinned directly: PyArrow 26, the newest that Streamlit 1.68 allows, refuses NumPy 1.x
+# at import ("pyarrow requires NumPy 2.0 or newer") without declaring it, so a refresh
+# would pair it with numpy 1.26.4 above and `pip check` would still pass.
+pyarrow==25.0.1
+requests==2.34.2
+scikit-learn==1.5.2
+seaborn==0.13.2
+shap==0.46.0
+# Python 3.11+ only. 1.68.0 allows Pillow 13, which fixes the 42 advisories in Pillow
+# 12.3; 1.62.0 and later serve static fonts correctly with newer Starlette gzip
+# middleware.
+streamlit==1.68.0

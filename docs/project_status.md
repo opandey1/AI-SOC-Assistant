@@ -11,10 +11,10 @@ snapshot; earlier task-level evidence stays in the task records linked at the en
 | Unit/AppTest tests | 355 passed: 84.13% in a clean export (Linux, Python 3.10.12) and 84.24% locally (Windows, Python 3.12.14), both on 25 November; 70% floor enforced | 2,753 runtime statements. Statement coverage is not semantic completeness. 924 dependency warnings remain. |
 | Lint and dependency consistency | Black (47 files), flake8 and `pip check` pass | Same clean-export run. |
 | GitHub Actions | PRs #4–#7 merged by the owner on 25–26 November. All jobs green after PR #5 (owner-confirmed) and on PR #6 [run 45666223921](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45666223921) and PR #7 [run 45676311393](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45676311393) (Codex read the logs; PR #7's Chromium job reported 23 passed) | Two Chromium failures were diagnosed from CI logs and fixed: font serving after PR #4 merged (fixed in PR #5), and a download-triggered rerun on PR #6's own run (fixed before merge). |
-| Browser suite | 27 Chromium cases: 20 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, plus 3 readiness checks; blocking CI job | Last full local run: all 27 passed on 6 December on Streamlit 1.68 through a test-only Python 3.10 shim with Chromium 158 ([follow-up](browser_testing.md#streamlit-168-follow-up---6-december-2026)); not a run on Python 3.11+. Synthetic fixtures, not a quality benchmark. |
+| Browser suite | 27 Chromium cases: 20 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, plus 3 readiness checks; blocking CI job | Last full local run: all 27 passed on 11 December with the locked packages (Windows, Python 3.12.14, Playwright's Chromium 153). Synthetic fixtures, not a quality benchmark. |
 | Real-data candidate check | Two governed candidates trained on KDDTrain+ and evaluated on KDDTest+ on 25 November; both rejected | Each added five correct corrections whose own predictions stayed the same. Each lowered accuracy and some class recalls while raising macro F1, so the zero-tolerance check rejected both. See [real-data review evidence](candidate_governance.md#real-data-review-evidence). Open under E3. |
-| Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). Streamlit 1.68.0; [web-stack constraints](../constraints-web.txt) pin 7 ASGI packages for local installs, CI and Docker | Streamlit 1.66 made `httptools` optional, so it is no longer installed or pinned. Pillow (13.0.0) and PyArrow (25.0.1; 26 refuses NumPy 1.x at import, and NumPy stays 1.26.4) are pinned directly. Other transitive dependencies still float (E9). |
-| Dependency advisories | `pip-audit` 2.7.3 `--strict` on 6 December, uv-pinned Python 3.11 and 3.12 resolutions of `requirements.txt`: none in 93 packages each | On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
+| Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). `requirements.txt` locks every runtime package for local installs, CI and Docker, generated from the direct pins in `requirements.in`; `scripts/check_environment.py` compares an installation with it | E9, in review (11 December). Linux versions are those of the green 9 December run, except `orjson` and the two packages that required it (see Next Work 4). Windows was checked locally on Python 3.12; macOS is resolved, not tested. Versions are locked, not file hashes, and CI and browser tools are outside the lock. |
+| Dependency advisories | `pip-audit` 2.7.3 `--strict` on 11 December, reading the lock: none | Until the lock, the audit resolved `requirements.txt` itself and never reported `packaging`; it now fails if any locked package is left out. On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
 | Figma access | Last attempt on 9 October hit the Starter-plan quota | Not retried since. No drawing changes or inferred closures. |
 | Evolution brief | Dated 155-test checkpoint | Not regenerated; this record holds the current numbers. |
 
@@ -117,8 +117,9 @@ included in its commits.
   state, parameters, versions, metrics and digests; the registry no longer creates empty
   storage on read. Complete dependency closure, archived dirty sources, signed lineage and
   remote/shadow operations remain open.
-- **E9 - Dependency locking:** the Streamlit web stack is constrained; every other
-  transitive dependency, including Pillow, still resolves to the newest allowed version.
+- **E9 - Dependency locking:** every runtime package is locked in `requirements.txt` (in
+  review, 11 December). File hashes and the CI and browser tools' own dependencies are
+  not locked.
 - **D3:** the Docker build is confirmed in CI; nothing starts the image (E5).
 - **Figma items 2-6 and 29:** app counterparts are implemented and browser-checked;
   the drawings remain historically open. ProtocolCard is reusable; the primitive library
@@ -162,21 +163,27 @@ included in its commits.
 4. **Dependencies (E2, E9, E4, E5):** PR #25 moved the LangChain/LangGraph stack to
    the 1.x releases, clearing its 18 advisories, and made the CI audit blocking through
    `scripts/audit_dependencies.py` (`pip-audit --strict`, which also rejects incomplete
-   or inconsistent reports). In review (6 December): the owner dropped Python 3.10,
-   which reached end of life on 1 October, and Streamlit moves from 1.62.0 to 1.68.0,
-   which allows Pillow 13.0.0, the fix for the 42 Pillow 12.3.0 advisories. Pillow is
-   pinned directly, so upgraded environments get it too, and the acceptance list is
-   empty. Two browser-test checks follow Streamlit DOM changes
-   ([follow-up](browser_testing.md#streamlit-168-follow-up---6-december-2026)). This
-   sandbox has no Python 3.11, so the local runs used a test-only shim on 3.10.
-   - The PR's first CI run failed. 35 unit tests failed on 3.11 and 3.12 with
-     `pyarrow requires NumPy 2.0 or newer, found 1.26.4`, and the Chromium job timed
-     out at 20 minutes.
-   - Streamlit 1.68 allows PyArrow 26, which refuses NumPy 1.x at import without
-     declaring it. The shim had used PyArrow 25.0.1, which hid this.
-   - PyArrow is now pinned at 25.0.1, the version PR #25 ran on.
-   Next: lock every installed package (E9), so an undeclared constraint like this
-   cannot reach CI unpinned; scan the image (E4); and add a container smoke test (E5).
+   or inconsistent reports). PR #26, merged on 9 December, dropped Python 3.10, which
+   reached end of life on 1 October, and moved Streamlit from 1.62.0 to 1.68.0, which
+   allows Pillow 13.0.0, the fix for the 42 Pillow 12.3.0 advisories. The acceptance
+   list is empty. Browser-test checks follow Streamlit DOM changes
+   ([follow-up](browser_testing.md#streamlit-168-follow-up---6-december-2026)). Every job
+   passed [on `main` after the merge](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48313345513).
+   - The PR's first CI run had failed: Streamlit 1.68 allows PyArrow 26, which refuses
+     NumPy 1.x at import without declaring it. 35 unit tests failed on 3.11 and 3.12,
+     and the Chromium job timed out at 20 minutes. PyArrow is pinned at 25.0.1.
+
+   In review (E9, 11 December): `requirements.txt` is now a lock of every runtime
+   package. CI compares each installation, the Docker image included, with it and
+   converts a pandas table to PyArrow before the browser run.
+   - It holds the versions of that green run, worked out from PyPI upload times by a
+     method that reproduces four earlier CI install logs exactly.
+   - There is one exception. Four advisories have since appeared for `orjson` 3.13.0,
+     which has no patched release, so `langgraph-sdk` moves from 0.4.14 to 0.4.16 and
+     `langsmith` from 0.16.10 to 0.16.11, the first releases that use the `meteorjson`
+     fork instead. The fork gets security fixes until 31 May 2027.
+
+   Next: scan the image (E4) and add a container smoke test (E5).
 5. **Figma foundations (27-31)** when quota permits; recheck item 6.
 6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
 

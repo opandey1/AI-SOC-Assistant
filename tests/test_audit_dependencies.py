@@ -82,11 +82,21 @@ def test_an_advisory_is_accepted_only_for_its_own_package():
     ]
 
 
+def _lock_for(report) -> str:
+    """A lock naming exactly the packages that a canned report audited."""
+
+    entries = report.get("dependencies", []) if isinstance(report, dict) else []
+    complete = [entry for entry in entries if {"name", "version"} <= entry.keys()]
+    return "".join(f"{entry['name']}=={entry['version']}\n" for entry in complete)
+
+
 def _run_with(
     monkeypatch, tmp_path, report, returncode=1, stdout=None, accepted_text=ACCEPTED_TEXT, **args
 ):
     accepted = tmp_path / "accepted.txt"
     accepted.write_text(accepted_text, encoding="utf-8")
+    lock = tmp_path / "requirements.txt"
+    lock.write_text(args.get("lock", _lock_for(report)), encoding="utf-8")
     calls = []
 
     def fake_run(command, **kwargs):
@@ -95,8 +105,8 @@ def _run_with(
         return SimpleNamespace(returncode=returncode, stdout=text, stderr="pip-audit said no")
 
     monkeypatch.setattr(audit.subprocess, "run", fake_run)
-    argv = ["--accepted", str(accepted), "--today", args.get("today", "2026-12-06")]
-    return audit.main(argv), calls
+    argv = ["--requirement", str(lock), "--accepted", str(accepted)]
+    return audit.main([*argv, "--today", args.get("today", "2026-12-06")]), calls
 
 
 def test_the_gate_passes_only_when_every_advisory_is_accepted(monkeypatch, tmp_path, capsys):
@@ -104,7 +114,7 @@ def test_the_gate_passes_only_when_every_advisory_is_accepted(monkeypatch, tmp_p
     status, calls = _run_with(monkeypatch, tmp_path, accepted_only)
     assert status == 0
     assert calls[0][1:4] == ["-m", "pip_audit", "--requirement"]
-    assert "--strict" in calls[0]
+    assert {"--strict", "--no-deps", "--disable-pip"} <= set(calls[0])
     out = capsys.readouterr().out
     assert "No longer reported, remove from the accepted list: pillow GHSA" in out
     assert "2 dependencies audited; 1 advisories reported; 1 accepted" in out
@@ -182,6 +192,26 @@ def test_an_incomplete_or_inconsistent_report_fails_the_gate(
     status, _ = _run_with(monkeypatch, tmp_path, report, returncode=returncode)
     assert status == 2
     assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "lock, message",
+    [
+        # What pip-audit 2.7.3 did to `packaging` when it resolved the requirements itself.
+        ("clean-package==2.0\npackaging==26.4\n", "leaves out locked packages: packaging 26.4"),
+        ("clean-package==2.1\n", "leaves out locked packages: clean-package 2.1"),
+        ("clean-package>=2.0\n", "Cannot use requirements.txt as a lock: line 1: does not pin"),
+    ],
+)
+def test_the_audit_must_cover_the_whole_lock(monkeypatch, tmp_path, capsys, lock, message):
+    status, _ = _run_with(monkeypatch, tmp_path, _report(), returncode=0, lock=lock)
+    assert status == 2
+    assert message in capsys.readouterr().out
+
+
+def test_packages_for_other_platforms_need_no_audit(monkeypatch, tmp_path):
+    lock = "Clean_Package==2.0\nelsewhere==1.0 ; sys_platform == 'no-such-platform'\n"
+    assert _run_with(monkeypatch, tmp_path, _report(), returncode=0, lock=lock)[0] == 0
 
 
 def test_acceptances_expire_at_their_review_date(monkeypatch, tmp_path, capsys):

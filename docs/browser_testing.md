@@ -54,7 +54,7 @@ From a checkout with the normal `requirements.txt` installed, use the project's
 supported Python range, **3.11-3.12**:
 
 ```powershell
-python -m pip install -r requirements-browser.txt
+python -m pip install -c requirements.txt -r requirements-browser.txt
 python -m playwright install chromium
 python -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output outputs/browser-qa --junitxml outputs/browser-qa/junit.xml
 ```
