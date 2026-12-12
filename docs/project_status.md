@@ -195,8 +195,12 @@ included in its commits.
      `setuptools` bundled `wheel` and `jaraco.context` releases with high-severity
      advisories. The Dockerfile now installs Debian's security updates and removes
      `setuptools` and `wheel`.
-   - For the Python interpreter, which Grype matches through NVD, only fixes in its own
-     release line count. NVD lists most of its fixes for 3.13 or later only.
+   - Only the image's own Python interpreter counts just the fixes in its release line,
+     3.11. Grype matches it through NVD, which lists most CPython fixes for 3.13 or later
+     only. Any fix listed for anything else blocks.
+   - The smoke test reads the read-only dataset mount from the kernel's mount table: in
+     CI, host permissions alone would refuse the write it used to rely on. Codex's first
+     review (12 December) found both gaps.
 5. **Figma foundations (27-31)** when quota permits; recheck item 6.
 6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
 

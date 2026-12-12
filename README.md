@@ -335,7 +335,8 @@ tickets and models are never touched. It checks that:
 - the console, run through Streamlit's AppTest in the same offline service, scores an
   event and stores a second ticket, and a third container lists both;
 - the dashboard service runs as a non-root user that can write to its state and model
-  volumes but not to the read-only dataset;
+  volumes, and the dataset is mounted read-only. The test reads that from the kernel's
+  mount table, because host folder permissions alone could also refuse a write;
 - the dashboard server passes its health check and serves the console page and the
   bundled font.
 
@@ -350,10 +351,12 @@ That file works like `pip-audit-accepted.txt`, with the same review-by date, and
 empty. Vulnerabilities without such a fix are counted but don't fail the build. A Debian
 image always has some, most of which Debian has chosen not to fix in a stable release.
 
-Grype matches the Python interpreter by CPE, using NVD data, and NVD often lists a fix
-only for Python 3.13 or later. Python 3.11 can't take such a fix, so for CPE matches a
-fix counts only within the installed release line (3.11.x). CI keeps each run's full
-report for seven days.
+Any fixed version Grype lists counts, including a newer minor release of a library bundled
+in a package. There is one exception: the image's own Python interpreter. Grype matches it
+by CPE, using NVD data, and NVD often lists a fix only for Python 3.13 or later, which
+an image pinned to Python 3.11 can't take. So for the official image's Python 3.11 files,
+and nothing else, a fix counts only within 3.11.x. A test keeps that line in step with
+the Dockerfile. CI keeps each run's full report for seven days.
 
 The Dockerfile installs Debian's security updates while building, because the base image
 can fall behind them. In December 2026, `python:3.11-slim` (built 24 November) still
