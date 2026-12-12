@@ -9,7 +9,8 @@ on a small synthetic dataset, and checks that:
    second ticket (Streamlit's AppTest runs the real script inside the container);
 3. a third container on the volume lists both tickets through the review CLI;
 4. the dashboard service runs as a non-root user that can write to its state and model
-   volumes but not to the read-only dataset;
+   volumes, and the kernel's mount table shows the dataset mounted read-only (a refused
+   write alone would not show that: host permissions can refuse it too);
 5. the dashboard server answers its health check and serves the console page and the
    bundled font, on a free loopback port.
 
@@ -252,6 +253,12 @@ class SmokeTest:
         result = self._check("soc-assistant", "console")
         if result.get("network_interfaces") != ["lo"]:
             raise SmokeTestError(f"The offline service had network access: {result}")
+        mounts = result.get("mounts") or {}
+        if (mounts.get("data"), mounts.get("state")) != ("ro", "rw"):
+            raise SmokeTestError(
+                f"The offline service needs a read-only dataset and a read-write state volume: "
+                f"{result}"
+            )
         if (result.get("verdict"), result.get("predicted_class")) != ("alert", "dos"):
             raise SmokeTestError(f"The console did not flag the DoS row as DoS: {result}")
         return "the console scored the DoS row as DoS with networking disabled"
@@ -281,13 +288,19 @@ class SmokeTest:
         uid = result.get("uid")
         if not isinstance(uid, int) or uid == 0:
             raise SmokeTestError(f"The dashboard service does not run as a non-root user: {result}")
+        # The mount table, not a refused write: host permissions alone can refuse the write.
+        if result.get("mounts") != {"state": "rw", "models": "rw", "data": "ro"}:
+            raise SmokeTestError(
+                "Expected read-write state and model volumes and a read-only dataset mount: "
+                f"{result}"
+            )
         if result.get("writable") != {"state": True, "models": True, "data": False}:
             raise SmokeTestError(
                 f"Expected writable state and models volumes and a read-only dataset: {result}"
             )
         if result.get("database_owner") != uid:
             raise SmokeTestError(f"The ticket database is not owned by the service user: {result}")
-        return f"the dashboard service runs as uid {uid}, writes both volumes, cannot write data/"
+        return f"the dashboard service runs as uid {uid}, writes both volumes; data/ is read-only"
 
     def check_server(self, timeout: float = 90) -> str:
         self.docker(self.compose("up", "--detach", "dashboard"), "Starting the dashboard")

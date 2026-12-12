@@ -3,7 +3,8 @@
 The smoke test mounts this directory read-only at /app/scripts and runs, from /app:
 
   python -m scripts.container_checks console   score dataset row 0 in the analyst console
-  python -m scripts.container_checks volumes   report the user and which folders it can write
+  python -m scripts.container_checks volumes   report the user, the folders' mounts and
+                                               which folders it can write
 
 Each prints one JSON object as its last line of output. `console` exits 1 if the console
 raises, shows an error or stores no alert ticket; `volumes` only reports, and the smoke
@@ -15,10 +16,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+MOUNTINFO = Path("/proc/self/mountinfo")
+FOLDERS = ("state", "models", "data")
 
 
 class CheckFailed(Exception):
@@ -42,13 +47,40 @@ def writable(directory: Path) -> bool:
         return False
 
 
+def mount_flags(mountinfo: str) -> dict[str, str]:
+    """The read/write flag ('ro' or 'rw') of each mount point in /proc/self/mountinfo text.
+
+    Field 5 is the mount point, with spaces and similar characters written as octal
+    escapes, and field 6 the mount's own options, which start with the flag. When several
+    mounts share a point, the last one listed is the one in use.
+    """
+
+    flags = {}
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        if len(fields) > 5:
+            point = re.sub(r"\\([0-7]{3})", lambda escape: chr(int(escape[1], 8)), fields[4])
+            flags[point] = fields[5].split(",")[0]
+    return flags
+
+
+def mounts(root: Path, mountinfo: Path = MOUNTINFO) -> dict[str, str | None]:
+    """How state, models and data are mounted: 'ro', 'rw', or None if not a mount point."""
+
+    flags = mount_flags(mountinfo.read_text(encoding="utf-8")) if mountinfo.exists() else {}
+    return {name: flags.get((root / name).as_posix()) for name in FOLDERS}
+
+
 def volumes(root: Path) -> dict[str, Any]:
-    """Who this process runs as, and which of the application's folders it can write."""
+    """Who this process runs as, how the application's folders are mounted, and which of
+    them it can write. A failed write alone does not show a read-only mount: the host
+    folder's permissions can refuse the write too."""
 
     database = root / "state" / "soc_feedback.db"
     return {
         "uid": os.geteuid() if hasattr(os, "geteuid") else None,
-        "writable": {name: writable(root / name) for name in ("state", "models", "data")},
+        "mounts": mounts(root),
+        "writable": {name: writable(root / name) for name in FOLDERS},
         "database_owner": database.stat().st_uid if database.exists() else None,
     }
 
@@ -84,6 +116,7 @@ def console(root: Path, *, timeout: float = 180) -> dict[str, Any]:
         "predicted_class": analysis.predicted_class,
         "ticket_id": ticket_id,
         "network_interfaces": network_interfaces(),
+        "mounts": mounts(root),
     }
 
 

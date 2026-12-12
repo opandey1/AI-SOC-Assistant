@@ -27,9 +27,11 @@ CONSOLE = {
     "predicted_class": "dos",
     "ticket_id": 2,
     "network_interfaces": ["lo"],
+    "mounts": {"state": "rw", "models": None, "data": "ro"},  # soc-assistant has no models volume
 }
 VOLUMES = {
     "uid": 999,
+    "mounts": {"state": "rw", "models": "rw", "data": "ro"},
     "writable": {"state": True, "models": True, "data": False},
     "database_owner": 999,
 }
@@ -190,8 +192,38 @@ def _answer(field, value, base):
             {"console": _done(json.dumps(_answer("predicted_class", "normal", CONSOLE)))},
             "did not flag the DoS row",
         ),
+        (
+            {
+                "console": _done(
+                    json.dumps(
+                        _answer("mounts", {"state": "rw", "models": None, "data": "rw"}, CONSOLE)
+                    )
+                )
+            },
+            "needs a read-only dataset and a read-write state volume",
+        ),
+        (
+            {"console": _done(json.dumps({k: v for k, v in CONSOLE.items() if k != "mounts"}))},
+            "needs a read-only dataset and a read-write state volume",
+        ),
         ({"list": _done(TICKETS.splitlines()[0] + "\n")}, "should hold the pipeline's"),
         ({"volumes": _done(json.dumps(_answer("uid", 0, VOLUMES)))}, "non-root user"),
+        # Host permissions refuse the write, but the dataset is mounted read-write: the
+        # refused write must not pass for a read-only mount.
+        (
+            {
+                "volumes": _done(
+                    json.dumps(
+                        _answer("mounts", {"state": "rw", "models": "rw", "data": "rw"}, VOLUMES)
+                    )
+                )
+            },
+            "a read-only dataset mount",
+        ),
+        (
+            {"volumes": _done(json.dumps({k: v for k, v in VOLUMES.items() if k != "mounts"}))},
+            "a read-only dataset mount",
+        ),
         (
             {
                 "volumes": _done(

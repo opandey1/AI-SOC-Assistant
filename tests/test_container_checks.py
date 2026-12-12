@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -40,6 +41,7 @@ def test_volumes_reports_the_user_and_each_folder(tmp_path):
     result = checks.volumes(tmp_path)
     assert result == {
         "uid": os.geteuid() if hasattr(os, "geteuid") else None,
+        "mounts": {"state": None, "models": None, "data": None},  # not mount points here
         "writable": {"state": True, "models": True, "data": False},
         "database_owner": None,
     }
@@ -48,11 +50,40 @@ def test_volumes_reports_the_user_and_each_folder(tmp_path):
     assert checks.volumes(tmp_path)["database_owner"] == owner
 
 
+# As a container sees it: the overlay root, a read-only bind of the dataset, two named
+# volumes, a second mount stacked on /app/models, and a path with an escaped space.
+MOUNTINFO = """\
+1000 990 0:51 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/var/lib/docker/l
+1001 1000 8:1 /tmp/ai-soc-smoke-1/data /app/data ro,relatime - ext4 /dev/root rw
+1002 1000 8:1 /var/lib/docker/volumes/p_soc-state/_data /app/state rw,relatime - ext4 /dev/root rw
+1003 1000 8:1 /var/lib/docker/volumes/p_soc-models/_data /app/models rw,relatime - ext4 /dev/root rw
+1004 1003 0:60 / /app/models ro,nosuid - tmpfs tmpfs ro
+1005 1000 8:1 /home/runner/x/scripts /app/scripts ro,relatime - ext4 /dev/root rw
+1006 1000 8:1 /tmp/y /app/my\\040data rw,relatime - ext4 /dev/root rw
+"""
+
+
+def test_mount_flags_come_from_each_mount_point(tmp_path):
+    flags = checks.mount_flags(MOUNTINFO)
+    assert flags["/app/data"] == "ro" and flags["/app/state"] == "rw"
+    assert flags["/app/models"] == "ro"  # the mount listed last is the one in use
+    assert flags["/app/my data"] == "rw"
+    (tmp_path / "mountinfo").write_text(MOUNTINFO, encoding="utf-8")
+    assert checks.mounts(Path("/app"), tmp_path / "mountinfo") == {
+        "state": "rw",
+        "models": "ro",
+        "data": "ro",
+    }
+    assert checks.mounts(Path("/srv"), tmp_path / "mountinfo") == dict.fromkeys(checks.FOLDERS)
+    assert checks.mounts(Path("/app"), tmp_path / "absent") == dict.fromkeys(checks.FOLDERS)
+
+
 def test_the_console_scores_the_dos_row_and_stores_its_ticket(application, capsys):
     assert checks.main(["console", "--root", str(application.root)]) == 0
     result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (result["verdict"], result["predicted_class"]) == ("alert", "dos")
     assert isinstance(result["network_interfaces"], list)
+    assert result["mounts"] == dict.fromkeys(checks.FOLDERS)  # no mount points outside Docker
     with closing(sqlite3.connect(application.database)) as connection:
         stored = connection.execute(
             "SELECT id, source, source_ip, predicted_class FROM tickets"
