@@ -47,6 +47,14 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
 
+      # pip installs whatever a tool needs, listed or not, so a dependency missing from
+      # requirements-dev.txt would be installed unpinned and unaudited. Exact over both
+      # locks, it fails here instead; it also checks the pip version the dev lock pins.
+      - name: Compare the installation with the runtime and tool locks
+        run: >-
+          python -m scripts.check_environment --exact
+          --requirement requirements.txt --requirement requirements-dev.txt
+
       # Blocking: fails on any advisory not reviewed and accepted in
       # pip-audit-accepted.txt, and on every run after that list's review-by date.
       # Covers the runtime lock and the locks of the test and browser tools.
@@ -98,8 +106,12 @@ jobs:
 
       # `pip check` passed when PyArrow 26 refused NumPy 1.x at import. Catch that kind of
       # failure in seconds, before the Chromium download and the 20-minute browser run.
-      - name: Compare the installation with the lock and convert a table to Arrow
-        run: python -m scripts.check_environment
+      # Exact over both locks, so a browser-tool dependency that requirements-browser.txt
+      # omits fails too.
+      - name: Compare the installation with both locks and convert a table to Arrow
+        run: >-
+          python -m scripts.check_environment --exact
+          --requirement requirements.txt --requirement requirements-browser.txt
 
       - name: Install Chromium and its system dependencies
         run: python -m playwright install --with-deps chromium
