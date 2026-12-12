@@ -85,7 +85,7 @@ def test_generate_incident_ticket_routes_template_provider_without_llm():
     assert "1. Incident Summary" in ticket
 
 
-def test_build_agent_passes_the_system_prompt_with_the_pinned_langgraph_api(monkeypatch):
+def test_build_agent_passes_the_system_prompt_to_create_agent(monkeypatch):
     calls = {}
     fake_llm = object()
     expected_agent = object()
@@ -93,20 +93,21 @@ def test_build_agent_passes_the_system_prompt_with_the_pinned_langgraph_api(monk
     monkeypatch.delenv("SOC_ENABLE_THREAT_INTEL", raising=False)
     monkeypatch.setattr("src.agent.initialize_llm", lambda provider: fake_llm)
 
-    def fake_create_react_agent(llm, tools, **kwargs):
+    def fake_create_agent(llm, tools, **kwargs):
         calls.update(llm=llm, tools=tools, kwargs=kwargs)
         return expected_agent
 
-    monkeypatch.setattr("langgraph.prebuilt.create_react_agent", fake_create_react_agent)
+    monkeypatch.setattr("langchain.agents.create_agent", fake_create_agent)
 
     assert build_agent("ollama") is expected_agent
-    # LangGraph 1.x removed ``state_modifier``; the system prompt is ``prompt``.
-    assert calls == {"llm": fake_llm, "tools": [], "kwargs": {"prompt": SYSTEM_PROMPT}}
+    # ``create_agent`` (langchain 1.x) replaced LangGraph's deprecated
+    # ``create_react_agent``; it takes the system prompt as ``system_prompt``.
+    assert calls == {"llm": fake_llm, "tools": [], "kwargs": {"system_prompt": SYSTEM_PROMPT}}
 
 
 def test_pinned_langgraph_runs_a_real_empty_tool_graph_without_network(monkeypatch, caplog):
-    """The real pinned LangGraph graph is built and invoked end to end with a local
-    chat model: the system prompt reaches the model first, the untrusted evidence
+    """The real agent graph (langchain's create_agent on the pinned LangGraph) is built
+    and invoked end to end with a local chat model: the system prompt reaches the model first, the untrusted evidence
     arrives as the user message, and a reply that is not a valid ticket falls back to
     the deterministic template."""
 
@@ -159,11 +160,11 @@ def test_build_agent_only_enables_threat_intelligence_by_explicit_opt_in(monkeyp
     monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", "true")
     monkeypatch.setattr("src.agent.initialize_llm", lambda provider: object())
 
-    def fake_create_react_agent(llm, tools, **kwargs):
+    def fake_create_agent(llm, tools, **kwargs):
         calls["tools"] = tools
         return object()
 
-    monkeypatch.setattr("langgraph.prebuilt.create_react_agent", fake_create_react_agent)
+    monkeypatch.setattr("langchain.agents.create_agent", fake_create_agent)
     build_agent("ollama")
 
     assert {tool.name for tool in calls["tools"]} == {"lookup_ip_reputation", "lookup_cve"}

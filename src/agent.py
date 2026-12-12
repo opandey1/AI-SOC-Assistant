@@ -340,10 +340,11 @@ def build_agent(
     *,
     enable_threat_intel: bool | None = None,
 ) -> Any:
-    """Build a LangGraph ReAct SOC analyst agent without network tools by default."""
+    """Build the SOC analyst agent, a LangGraph tool-calling loop, without network tools
+    by default."""
 
+    from langchain.agents import create_agent
     from langchain_core.tools import tool
-    from langgraph.prebuilt import create_react_agent
 
     active_provider = provider or os.getenv("SOC_LLM_PROVIDER", "ollama")
     llm = initialize_llm(active_provider)
@@ -356,10 +357,9 @@ def build_agent(
     if threat_intel_enabled:
         tools = [tool(lookup_ip_reputation), tool(lookup_cve)]
 
-    # LangGraph 1.x takes the system prompt as ``prompt`` (``state_modifier`` was
-    # removed). ``create_react_agent`` is deprecated there in favour of
-    # ``langchain.agents.create_agent`` but still supported.
-    return create_react_agent(llm, tools, prompt=SYSTEM_PROMPT)
+    # ``create_agent`` replaces LangGraph's deprecated ``create_react_agent`` and takes the
+    # system prompt as ``system_prompt``.
+    return create_agent(llm, tools, system_prompt=SYSTEM_PROMPT)
 
 
 def _percent(value: float | int | None) -> str:
