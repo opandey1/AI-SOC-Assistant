@@ -24,6 +24,7 @@ def _match(
     severity="High",
     details=("exact-indirect-match",),
     aliases=(),
+    paths=("/var/lib/dpkg/status",),
 ):
     return {
         "vulnerability": {
@@ -33,7 +34,12 @@ def _match(
         },
         "relatedVulnerabilities": [{"id": alias} for alias in aliases],
         "matchDetails": [{"type": detail} for detail in details],
-        "artifact": {"name": name, "version": version, "type": kind},
+        "artifact": {
+            "name": name,
+            "version": version,
+            "type": kind,
+            "locations": [{"path": path} for path in paths],
+        },
     }
 
 
@@ -49,7 +55,12 @@ def _report(*matches, distro="debian"):
     }
 
 
-PYTHON_CPE = dict(name="python", version="3.11.18", kind="binary", details=("cpe-match",))
+# The interpreter as Grype reported it in python:3.11-slim on 11 December 2026.
+INTERPRETER_PATHS = ("/usr/local/bin/python3.11", "/usr/local/lib/libpython3.11.so.1.0")
+PYTHON_CPE = dict(
+    name="python", version="3.11.18", kind="binary", details=("cpe-match",), paths=INTERPRETER_PATHS
+)
+BINARY_CPE = dict(kind="binary", details=("cpe-match",))
 UNFIXED = _match("libc6", "2.41-12+deb13u6", vid="CVE-2026-146838", state="not-fixed", fixes=())
 
 
@@ -74,11 +85,56 @@ UNFIXED = _match("libc6", "2.41-12+deb13u6", vid="CVE-2026-146838", state="not-f
             ),
             True,
         ),
+        # Any other software matched by CPE blocks on a fix in any line: a bundled library
+        # can move to a newer minor release.
+        (
+            _match("zlib", "1.2.3", **BINARY_CPE, paths=("/app/x.libs/libz.so",), fixes=("1.3.0",)),
+            True,
+        ),
+        (
+            _match(
+                "openssl", "3.4.1", **BINARY_CPE, paths=("/usr/bin/openssl",), fixes=("3.5.10",)
+            ),
+            True,
+        ),
+        (
+            _match(
+                "openssl", "3.5.9", **BINARY_CPE, paths=("/usr/bin/openssl",), fixes=("3.5.10",)
+            ),
+            True,
+        ),
     ],
 )
 def test_a_fix_counts_only_if_the_image_can_take_it(match, fixable):
     (finding,) = scan.findings(_report(match))
     assert finding.fixable is fixable
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        dict(version="3.12.8"),  # a version outside the pinned line, even at those paths
+        dict(paths=("/opt/venv/bin/python3.11",)),  # another copy of the interpreter
+        dict(paths=(INTERPRETER_PATHS[0], "/app/vendor/python3.11")),
+        dict(paths=()),
+        dict(kind="python"),  # a package named python, not the interpreter
+        dict(name="pypy"),
+    ],
+    ids=["other-line", "other-path", "extra-path", "no-path", "package", "other-name"],
+)
+def test_only_the_image_interpreter_gets_the_release_line_rule(changes):
+    match = _match(**{**PYTHON_CPE, **changes}, vid="CVE-2026-3644", fixes=("3.13.13",))
+    (finding,) = scan.findings(_report(match))
+    assert finding.fixable
+
+
+def test_the_interpreter_line_is_the_dockerfiles():
+    dockerfile = (scan.PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    lines = re.findall(r"^FROM python:(\d+\.\d+)-slim\s*$", dockerfile, re.M)
+    assert lines == [scan.IMAGE_PYTHON_LINE], (
+        f"The Dockerfile's base image is Python {lines}: set IMAGE_PYTHON_LINE in "
+        "scripts/scan_image.py to match, so the release-line rule follows the interpreter."
+    )
 
 
 def test_findings_keep_the_package_vulnerability_and_aliases():
@@ -109,6 +165,10 @@ def test_an_acceptance_covers_its_own_package_by_id_or_alias():
         ({k: v for k, v in _report().items() if k != "distro"}, "operating system"),
         (_report(_match(state="maybe")), "unknown fix state 'maybe'"),
         (_report({**_match(), "artifact": {"name": "x", "type": "deb"}}), "no 'version'"),
+        (
+            _report({**_match(), "artifact": {**_match()["artifact"], "locations": "/x"}}),
+            "no list of locations",
+        ),
         (_report({**_match(), "matchDetails": []}), "no match details"),
         (_report({**_match(), "relatedVulnerabilities": None}), "related vulnerabilities"),
         (

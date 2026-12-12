@@ -5,11 +5,13 @@ digest: the scanner is not fetched by a movable tag, and it reads the archive re
 without access to the Docker daemon. The run fails when:
 
 - a vulnerability has a fix the image can take and is not accepted in
-  image-scan-accepted.txt. Grype's data says when a Debian package is fixed in the image's
-  Debian release, or a Python package in a later release. Software that Grype can match
-  only by CPE, such as the Python interpreter, gets its fixed versions from NVD, which
-  often names other release lines only, so such a fix counts only in the installed line:
-  a fix in 3.13.10 does not count for Python 3.11.18, one in 3.11.19 does;
+  image-scan-accepted.txt. Any fixed version that Grype lists counts: for a Debian package
+  in the image's Debian release, for a Python package in a later release, and for other
+  software Grype matches by CPE. The one exception is the image's own Python interpreter.
+  The image is pinned to one release line, and NVD, Grype's only source for CPython, often
+  lists a fix for later lines only. So for that interpreter (a CPE match on the official
+  image's interpreter files, in the line the Dockerfile pins) a fix counts only within
+  that line: 3.13.10 does not count for Python 3.11.18, 3.11.19 would;
 - the review-by date of a non-empty accepted list has passed;
 - Grype fails, or its report is unreadable, malformed, or does not name the image's
   operating system (so its packages may not have been checked).
@@ -50,6 +52,16 @@ GRYPE_IMAGE = (
 # matched by CPE); that is treated as unknown.
 FIX_STATES = {"fixed", "not-fixed", "wont-fix", "unknown", ""}
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Negligible", "Unknown")
+# The image's Python release line (Dockerfile: FROM python:3.11-slim) and the files the
+# official python image installs that interpreter as. Only a match on these files gets the
+# release-line rule; tests/test_scan_image.py checks the line against the Dockerfile.
+IMAGE_PYTHON_LINE = "3.11"
+IMAGE_INTERPRETER = frozenset(
+    {
+        f"/usr/local/bin/python{IMAGE_PYTHON_LINE}",
+        f"/usr/local/lib/libpython{IMAGE_PYTHON_LINE}.so.1.0",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -80,11 +92,26 @@ def release_line(version: str) -> tuple[str, ...]:
     return tuple(re.split(r"[.+~-]", version)[:2])
 
 
-def can_take_fix(state: str, fixes: list[str], version: str, cpe_only: bool) -> bool:
+def is_image_interpreter(name: str, kind: str, version: str, paths: list[Any]) -> bool:
+    """Whether an artifact is the image's own CPython: a binary named python, found only in
+    the official image's interpreter files, in the release line the Dockerfile pins."""
+
+    return (
+        (name, kind) == ("python", "binary")
+        and ".".join(release_line(version)) == IMAGE_PYTHON_LINE
+        and bool(paths)
+        and set(paths) <= IMAGE_INTERPRETER
+    )
+
+
+def can_take_fix(state: str, fixes: list[str], version: str, line_rule: bool) -> bool:
+    """Whether the image can take a fix. With line_rule, used only for the image's own
+    interpreter matched by CPE, a fix must be in the installed release line."""
+
     if state != "fixed":
         return False
-    if not cpe_only or not fixes:
-        return True  # fixed per the package's own data; no listed version still counts
+    if not line_rule or not fixes:
+        return True  # any listed fix counts; "fixed" without a version still counts
     return any(release_line(fix) == release_line(version) for fix in fixes)
 
 
@@ -113,18 +140,23 @@ def _finding(match: Any) -> Finding:
         raise ValueError("no match details")
     if not isinstance(related, list):
         raise ValueError("no list of related vulnerabilities")
-    version = _text(artifact, "version")
+    name, version, kind = (_text(artifact, key) for key in ("name", "version", "type"))
+    locations = artifact.get("locations", [])
+    if not isinstance(locations, list):
+        raise ValueError("no list of locations")
+    paths = [entry.get("path") if isinstance(entry, dict) else None for entry in locations]
     cpe_only = all(_text(detail, "type") == "cpe-match" for detail in details)
+    line_rule = cpe_only and is_image_interpreter(name, kind, version, paths)
     return Finding(
-        package=_text(artifact, "name"),
+        package=name,
         version=version,
-        kind=_text(artifact, "type"),
+        kind=kind,
         vulnerability=_text(vulnerability, "id"),
         aliases=frozenset(_text(entry, "id") for entry in related),
         severity=_text(vulnerability, "severity"),
         state=state or "unknown",
         fixes=tuple(fixes),
-        fixable=can_take_fix(state, fixes, version, cpe_only),
+        fixable=can_take_fix(state, fixes, version, line_rule),
     )
 
 
