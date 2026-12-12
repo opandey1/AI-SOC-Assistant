@@ -13,8 +13,8 @@ snapshot; earlier task-level evidence stays in the task records linked at the en
 | GitHub Actions | PRs #4–#7 merged by the owner on 25–26 November. All jobs green after PR #5 (owner-confirmed) and on PR #6 [run 45666223921](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45666223921) and PR #7 [run 45676311393](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45676311393) (Codex read the logs; PR #7's Chromium job reported 23 passed) | Two Chromium failures were diagnosed from CI logs and fixed: font serving after PR #4 merged (fixed in PR #5), and a download-triggered rerun on PR #6's own run (fixed before merge). |
 | Browser suite | 27 Chromium cases: 20 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, plus 3 readiness checks; blocking CI job | Last full local run: all 27 passed on 11 December with the locked packages (Windows, Python 3.12.14, Playwright's Chromium 153). Synthetic fixtures, not a quality benchmark. |
 | Real-data candidate check | Two governed candidates trained on KDDTrain+ and evaluated on KDDTest+ on 25 November; both rejected | Each added five correct corrections whose own predictions stayed the same. Each lowered accuracy and some class recalls while raising macro F1, so the zero-tolerance check rejected both. See [real-data review evidence](candidate_governance.md#real-data-review-evidence). Open under E3. |
-| Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). `requirements.txt` locks every runtime package for local installs, CI and Docker, generated from the direct pins in `requirements.in`; `scripts/check_environment.py` compares an installation with it | E9, merged in PR #27 on 11 December; every job passed on `main` afterwards ([run 48819044703](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48819044703)), including the first Linux installs of the lock and the comparison inside the Docker image. Linux versions are those of the green 9 December run, except `orjson` and the two packages that required it (see Next Work 4). Windows was checked locally on Python 3.12; macOS is resolved, not tested. Versions are locked, not file hashes, and CI and browser tools are outside the lock. |
-| Dependency advisories | `pip-audit` 2.7.3 `--strict` on 11 December, reading the lock: none | Until the lock, the audit resolved `requirements.txt` itself and never reported `packaging`; it now fails if any locked package is left out. On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
+| Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). `requirements.txt` locks every runtime package for local installs, CI and Docker, generated from the direct pins in `requirements.in`; `scripts/check_environment.py` compares an installation with it | E9, merged in PR #27 on 11 December; every job passed on `main` afterwards ([run 48819044703](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48819044703)), including the first Linux installs of the lock and the comparison inside the Docker image. Linux versions are those of the green 9 December run, except `orjson` and the two packages that required it (see Next Work 4). Windows was checked locally on Python 3.12; macOS is resolved, not tested. Versions are locked, not file hashes. The test and browser tools get locks of their own (E13, in review). |
+| Dependency advisories | `pip-audit` 2.7.3 `--strict` on 12 December, reading the runtime lock and the tool locks: none | Until the lock, the audit resolved `requirements.txt` itself and never reported `packaging`; it now fails if any locked package is left out. On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
 | Container image | CI builds the image, compares its packages with the lock, runs it through `docker-compose.yml` (`scripts/smoke_test_container.py`) and scans it with Grype (`scripts/scan_image.py`, blocking on any vulnerability with a fix the image can take) | E4/E5, merged in PR #28 on 12 December. Both passed in CI on the PR and on `main` ([run 48968813299](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48968813299): smoke test 13 s, scan 87 s); there is no Docker here. Checked locally beforehand: the smoke test's commands on an `/app`-shaped copy, its merged Compose configuration rendered by Compose 5.1.3, and Grype 0.122.1 on the published base image and on the locked packages. The base image fails the gate with 84 fixable matches, and the Dockerfile's Debian updates and the removal of `setuptools` and `wheel` address all of them. |
 | Figma access | Last attempt on 9 October hit the Starter-plan quota | Not retried since. No drawing changes or inferred closures. |
 | Evolution brief | Dated 155-test checkpoint | Not regenerated; this record holds the current numbers. |
@@ -119,8 +119,8 @@ included in its commits.
   storage on read. Complete dependency closure, archived dirty sources, signed lineage and
   remote/shadow operations remain open.
 - **E9 - Dependency locking:** every runtime package is locked in `requirements.txt`
-  (merged in PR #27, 11 December). File hashes and the CI and browser tools' own
-  dependencies are not locked.
+  (merged in PR #27, 11 December). File hashes are not locked. The test and browser
+  tools get locks of their own in E13 (in review).
 - **D3:** CI builds, starts and scans the image (E5, E4; PR #28). Docker is not
   available locally.
 - **Figma items 2-6 and 29:** app counterparts are implemented and browser-checked;
@@ -203,12 +203,20 @@ included in its commits.
      CI, host permissions alone would refuse the write it used to rely on. Codex's first
      review (12 December) found both gaps.
 
-   In review (12 December), small follow-ups: the console keeps its sidebar when the
+   Merged (PR #29, 12 December), small follow-ups: the console keeps its sidebar when the
    review database cannot be opened (C6); retraining reads Git status without taking
    the index lock (E10); the Chromium job stops at the first case whose app is broken
    (E11); and Codex's two minor findings from the E4/E5 review (stacked mounts are
    refused; a malformed path in the scan report is an unusable report, not a crash).
-   Next: the LangGraph agent constructor (E12) and the CI tools' advisories (E13).
+
+   In review (12 December): the agent is built with `langchain.agents.create_agent`,
+   which replaced LangGraph's deprecated `create_react_agent` (E12). `langchain` 1.4.10
+   is the one package the lock gains, the newest release that accepts the pinned
+   `langchain-core` 1.7.7. black 26.12.0 and pytest 9.2.0 replace releases with
+   advisories (E13). The test and browser tools now have their own locks, generated with
+   the runtime lock as a constraint, and CI audits all three. Also two minor
+   findings from Codex's review of PR #29: a symlink loop in the database path, and the
+   case report after a start-up failure.
 5. **Figma foundations (27-31)** when quota permits; recheck item 6.
 6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
 
