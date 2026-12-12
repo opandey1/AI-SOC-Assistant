@@ -478,6 +478,20 @@ def test_missing_dataset_is_reported_and_halts(tmp_path, monkeypatch):
     assert not app.header, "app should stop before rendering a workspace header"
 
 
+def test_an_unusable_python_stops_the_console_with_its_reason(app_workspace, monkeypatch):
+    """Instead of numpy's "import numpy from its source directory" (owner, 12 December)."""
+
+    reason = (
+        "This environment runs Python 3.13 (`.venv/bin/python`). AI-SOC-Assistant supports "
+        "Python 3.11 and 3.12, the versions its locked packages are tested with."
+    )
+    monkeypatch.setattr("src.python_support.environment_problem", lambda: reason)
+    app = _run()
+    _assert_clean(app, "unusable-interpreter render")
+    assert [error.value for error in app.error] == [reason]
+    assert not app.header and not app.segmented_control and not app.text_input
+
+
 def _unusable_database(tmp_path: Path, kind: str) -> Path:
     if kind == "not-sqlite":
         path = tmp_path / "notes.db"
