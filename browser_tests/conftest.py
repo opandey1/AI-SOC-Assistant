@@ -12,9 +12,11 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from browser_tests.support import (
+    APP_EXCEPTION,
     AppWorkspace,
     prepare_workspace,
     start_server,
+    stop_if_app_raised,
     stop_server,
     wait_for_review_database,
     write_manifest,
@@ -47,7 +49,12 @@ def app_server(tmp_path, case_artifacts, request):
         all_families=request.node.get_closest_marker("candidate_evaluation") is not None,
     )
     write_manifest(workspace, case_artifacts / "fixture.json")
-    process, url = start_server(workspace, case_artifacts / "server.log")
+    try:
+        process, url = start_server(workspace, case_artifacts / "server.log")
+    except (RuntimeError, TimeoutError):
+        # Every later case would wait out the same start-up timeout.
+        request.session.shouldfail = "the console's server did not start; see server.log"
+        raise
     try:
         yield workspace, url
     finally:
@@ -55,7 +62,7 @@ def app_server(tmp_path, case_artifacts, request):
 
 
 @pytest.fixture
-def console(page: Page, app_server, case_artifacts, width):
+def console(page: Page, app_server, case_artifacts, width, request):
     workspace, url = app_server
     errors, outbound = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -72,11 +79,15 @@ def console(page: Page, app_server, case_artifacts, width):
     page.set_default_timeout(30_000)
     expect.set_options(timeout=30_000)
     page.goto(url, wait_until="domcontentloaded")
-    expect(page.get_by_text("No connection scored yet", exact=True)).to_be_visible()
-    wait_for_review_database(page, workspace.database)
-    expect(page.get_by_role("combobox", name="Ticket provider", exact=True)).to_have_value(
-        "template"
-    )
+    try:
+        expect(page.get_by_text("No connection scored yet", exact=True)).to_be_visible()
+        wait_for_review_database(page, workspace.database)
+        expect(page.get_by_role("combobox", name="Ticket provider", exact=True)).to_have_value(
+            "template"
+        )
+    except AssertionError:
+        stop_if_app_raised(page, request.session)  # an app that fails as it starts
+        raise
     if width < 600:
         collapse = page.get_by_role("button", name="Collapse sidebar", exact=True)
         if collapse.is_visible():
@@ -88,8 +99,13 @@ def console(page: Page, app_server, case_artifacts, width):
     try:
         yield Console(page, workspace, case_artifacts)
     finally:
-        report = {"width": width, "page_errors": errors, "blocked_outbound_requests": outbound}
+        report = {
+            "width": width,
+            "page_errors": errors,
+            "blocked_outbound_requests": outbound,
+            "streamlit_exceptions": stop_if_app_raised(page, request.session),
+        }
         (case_artifacts / "browser.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-        expect(page.locator('[data-testid="stException"]')).to_have_count(0)
+        expect(page.locator(APP_EXCEPTION)).to_have_count(0)
         assert not errors, f"Browser JavaScript errors: {errors}"
         assert not outbound, f"Unexpected external browser requests: {outbound}"

@@ -51,21 +51,23 @@ def mount_flags(mountinfo: str) -> dict[str, str]:
     """The read/write flag ('ro' or 'rw') of each mount point in /proc/self/mountinfo text.
 
     Field 5 is the mount point, with spaces and similar characters written as octal
-    escapes, and field 6 the mount's own options, which start with the flag. When several
-    mounts share a point, the last one listed is the one in use.
+    escapes, and field 6 the mount's own options, which start with the flag. A point with
+    more than one mount is reported as 'stacked': which mount is in use follows from the
+    mount tree, not from the order of the rows, and the smoke test needs one answer.
     """
 
-    flags = {}
+    flags: dict[str, str] = {}
     for line in mountinfo.splitlines():
         fields = line.split()
         if len(fields) > 5:
             point = re.sub(r"\\([0-7]{3})", lambda escape: chr(int(escape[1], 8)), fields[4])
-            flags[point] = fields[5].split(",")[0]
+            flags[point] = "stacked" if point in flags else fields[5].split(",")[0]
     return flags
 
 
 def mounts(root: Path, mountinfo: Path = MOUNTINFO) -> dict[str, str | None]:
-    """How state, models and data are mounted: 'ro', 'rw', or None if not a mount point."""
+    """How state, models and data are mounted: 'ro', 'rw', 'stacked', or None if the folder
+    is not a mount point."""
 
     flags = mount_flags(mountinfo.read_text(encoding="utf-8")) if mountinfo.exists() else {}
     return {name: flags.get((root / name).as_posix()) for name in FOLDERS}

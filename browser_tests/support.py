@@ -114,6 +114,25 @@ def unused_port() -> int:
         return listener.getsockname()[1]
 
 
+APP_EXCEPTION = '[data-testid="stException"]'
+
+
+def stop_if_app_raised(page, session) -> int:
+    """The number of Streamlit exceptions on the page.
+
+    Any at all mean the application itself is broken, so the session stops after this
+    case: each later case would only wait out its timeouts, and a broken app once used
+    up the job's 20 minutes that way. Other failures still let the suite run on.
+    """
+
+    raised = page.locator(APP_EXCEPTION).count()
+    if raised:
+        session.shouldfail = (
+            "the console raised a Streamlit exception; later cases would only time out"
+        )
+    return raised
+
+
 def wait_for_review_database(page, database: Path, *, timeout: float = 30_000) -> None:
     """Wait for the native widget's default, not just its initially empty DOM input."""
 

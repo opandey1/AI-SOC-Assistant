@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pandas as pd
@@ -103,3 +104,17 @@ def test_browser_server_does_not_accept_someone_elses_health_check(monkeypatch):
     with pytest.raises(TimeoutError, match="isolated Streamlit"):
         support.wait_for_server(process, "http://127.0.0.1:1234", "owner", timeout=1)
     assert opener.call_args.args[0].endswith("/app/static/browser-owner.txt")
+
+
+@pytest.mark.parametrize("raised", [0, 2])
+def test_a_streamlit_exception_stops_the_browser_session(raised):
+    """E11: a broken app makes every later case wait out its timeouts."""
+
+    page = Mock()
+    page.locator.return_value.count.return_value = raised
+    session = SimpleNamespace(shouldfail=False)
+    assert support.stop_if_app_raised(page, session) == raised
+    page.locator.assert_called_once_with('[data-testid="stException"]')
+    assert bool(session.shouldfail) is bool(raised)
+    if raised:
+        assert "Streamlit exception" in session.shouldfail

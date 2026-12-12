@@ -477,6 +477,54 @@ def test_missing_dataset_is_reported_and_halts(tmp_path, monkeypatch):
     assert not app.header, "app should stop before rendering a workspace header"
 
 
+def _unusable_database(tmp_path: Path, kind: str) -> Path:
+    if kind == "not-sqlite":
+        path = tmp_path / "notes.db"
+        path.write_text("analyst notes, not a database\n" * 20, encoding="utf-8")
+    elif kind == "folder":
+        path = tmp_path / "a-folder"
+        path.mkdir()
+    else:  # the folder for the file would have to be created where a file already is
+        (tmp_path / "plain.txt").write_text("x", encoding="utf-8")
+        path = tmp_path / "plain.txt" / "soc_feedback.db"
+    return path
+
+
+@pytest.mark.parametrize("kind", ["not-sqlite", "folder", "under-a-file"])
+def test_an_unusable_review_database_keeps_the_sidebar_usable(
+    app_workspace, isolated_review_store, monkeypatch, kind
+):
+    """C6: the console used to stop with an exception before any workspace rendered."""
+
+    real_store, workspace = FeedbackStore, app_workspace.resolve()
+    # The real store for this test's own paths; the mock for the default path, so the
+    # user's own review database is never opened.
+    monkeypatch.setattr(
+        "src.feedback.FeedbackStore",
+        lambda path: (
+            real_store(path) if workspace in Path(path).resolve().parents else isolated_review_store
+        ),
+    )
+    app = _run()
+    _assert_clean(app, "initial render")
+
+    app.sidebar.text_input[0].set_value(str(_unusable_database(app_workspace, kind))).run()
+    _assert_clean(app, f"{kind} review database")
+    assert app.error[0].value.startswith("The review database could not be opened.")
+    assert not app.header, "the workspaces need the store, so they must not render"
+    assert app.sidebar.text_input[0].value  # the path can still be corrected
+
+    app.session_state["pending_review"] = (str(app_workspace / "x.db"), 1, "review_1")
+    app.run()
+    assert app.error[0].value.startswith("Review not saved. The review database")
+
+    app.sidebar.text_input[0].set_value(str(app_workspace / "reviews.db")).run()
+    _assert_clean(app, "corrected review database")
+    assert not app.error
+    assert app.header[0].value == "Connection triage"
+    assert (app_workspace / "reviews.db").is_file()
+
+
 def test_model_operations_does_not_claim_candidate_validation(app_workspace):
     """Guards the copy corrected after review.
 

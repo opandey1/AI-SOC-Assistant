@@ -61,6 +61,16 @@ PYTHON_CPE = dict(
     name="python", version="3.11.18", kind="binary", details=("cpe-match",), paths=INTERPRETER_PATHS
 )
 BINARY_CPE = dict(kind="binary", details=("cpe-match",))
+
+
+def _interpreter_at(locations):
+    """The interpreter's match with its artifact's locations replaced as given."""
+
+    match = _match(**PYTHON_CPE, vid="CVE-2026-3644", fixes=("3.13.13",))
+    match["artifact"]["locations"] = locations
+    return match
+
+
 UNFIXED = _match("libc6", "2.41-12+deb13u6", vid="CVE-2026-146838", state="not-fixed", fixes=())
 
 
@@ -168,6 +178,11 @@ def test_an_acceptance_covers_its_own_package_by_id_or_alias():
         (
             _report({**_match(), "artifact": {**_match()["artifact"], "locations": "/x"}}),
             "no list of locations",
+        ),
+        # An unhashable path once escaped as a TypeError instead of the gate's exit 2.
+        *(
+            (_report(_interpreter_at(bad)), "a location without a path")
+            for bad in ([{"path": ["/usr/local/bin/python3.11"]}], ["/x"], [{"layerID": "s"}])
         ),
         (_report({**_match(), "matchDetails": []}), "no match details"),
         (_report({**_match(), "relatedVulnerabilities": None}), "related vulnerabilities"),

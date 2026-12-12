@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -20,7 +21,15 @@ from src.governance_errors import GovernanceError, GovernanceReason
 from src.ingest import LABEL_MAP, MODEL_INPUT_COLUMNS, NSL_KDD_COLUMNS, load_nsl_kdd
 from src.model_store import load_model_artifact, runtime_from_artifact
 from src.preprocess import preprocess_dataset, transform_connections
-from src.retrain import _class_probability, build_parser, main, retrain_from_feedback, save_report
+from src.retrain import (
+    _class_probability,
+    _code_provenance,
+    build_parser,
+    file_digest,
+    main,
+    retrain_from_feedback,
+    save_report,
+)
 from src.runtime import ConnectionAnalysis, analyze_raw_connection
 from src.train import ConnectionScore
 
@@ -710,3 +719,32 @@ def test_review_change_during_actual_fit_prevents_saving(workspace, monkeypatch)
         workspace.retrain(feedback_policy=FeedbackPolicy())
     assert error.value.reason is GovernanceReason.REVIEWS_CHANGED
     assert not workspace.output.exists()
+
+
+def test_code_provenance_never_writes_the_git_index(tmp_path):
+    """E10: a plain `git status` refreshes stale stat data by rewriting the index under
+    .git/index.lock. If the 5 s timeout cuts it off, the lock stays and blocks the next
+    commit, so provenance must read the status without writing anything."""
+
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    module = repo / "src" / "module.py"
+    module.write_text("VALUE = 1\n", encoding="utf-8")
+    env = {
+        **os.environ,
+        **dict.fromkeys(("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"), "Synthetic Test"),
+        **dict.fromkeys(("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"), "test@example.invalid"),
+    }
+    for args in (["init", "-q"], ["add", "src"], ["commit", "-q", "-m", "fixture"]):
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+    index = repo / ".git" / "index"
+    before = index.read_bytes()
+    later = module.stat().st_mtime + 100
+    os.utime(module, (later, later))  # same content; the index's stat data is now stale
+
+    provenance = _code_provenance(repo)
+
+    assert provenance["git_commit"] and provenance["git_dirty"] is False
+    assert provenance["source_sha256"] == {"src/module.py": file_digest(module)}
+    assert index.read_bytes() == before, "reading provenance rewrote the Git index"
+    assert not (repo / ".git" / "index.lock").exists()

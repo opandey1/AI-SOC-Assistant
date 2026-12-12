@@ -15,7 +15,7 @@ snapshot; earlier task-level evidence stays in the task records linked at the en
 | Real-data candidate check | Two governed candidates trained on KDDTrain+ and evaluated on KDDTest+ on 25 November; both rejected | Each added five correct corrections whose own predictions stayed the same. Each lowered accuracy and some class recalls while raising macro F1, so the zero-tolerance check rejected both. See [real-data review evidence](candidate_governance.md#real-data-review-evidence). Open under E3. |
 | Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). `requirements.txt` locks every runtime package for local installs, CI and Docker, generated from the direct pins in `requirements.in`; `scripts/check_environment.py` compares an installation with it | E9, merged in PR #27 on 11 December; every job passed on `main` afterwards ([run 48819044703](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48819044703)), including the first Linux installs of the lock and the comparison inside the Docker image. Linux versions are those of the green 9 December run, except `orjson` and the two packages that required it (see Next Work 4). Windows was checked locally on Python 3.12; macOS is resolved, not tested. Versions are locked, not file hashes, and CI and browser tools are outside the lock. |
 | Dependency advisories | `pip-audit` 2.7.3 `--strict` on 11 December, reading the lock: none | Until the lock, the audit resolved `requirements.txt` itself and never reported `packaging`; it now fails if any locked package is left out. On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
-| Container image | CI builds the image, compares its packages with the lock, runs it through `docker-compose.yml` (`scripts/smoke_test_container.py`) and scans it with Grype (`scripts/scan_image.py`, blocking on any vulnerability with a fix the image can take) | E4/E5, in review (12 December). Neither has run in CI yet; there is no Docker here. Checked locally: the smoke test's commands on an `/app`-shaped copy, its merged Compose configuration rendered by Compose 5.1.3, and Grype 0.122.1 on the published base image and on the locked packages. The base image fails the gate with 84 fixable matches, and the Dockerfile's Debian updates and the removal of `setuptools` and `wheel` address all of them. |
+| Container image | CI builds the image, compares its packages with the lock, runs it through `docker-compose.yml` (`scripts/smoke_test_container.py`) and scans it with Grype (`scripts/scan_image.py`, blocking on any vulnerability with a fix the image can take) | E4/E5, merged in PR #28 on 12 December. Both passed in CI on the PR and on `main` ([run 48968813299](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48968813299): smoke test 13 s, scan 87 s); there is no Docker here. Checked locally beforehand: the smoke test's commands on an `/app`-shaped copy, its merged Compose configuration rendered by Compose 5.1.3, and Grype 0.122.1 on the published base image and on the locked packages. The base image fails the gate with 84 fixable matches, and the Dockerfile's Debian updates and the removal of `setuptools` and `wheel` address all of them. |
 | Figma access | Last attempt on 9 October hit the Starter-plan quota | Not retried since. No drawing changes or inferred closures. |
 | Evolution brief | Dated 155-test checkpoint | Not regenerated; this record holds the current numbers. |
 
@@ -121,8 +121,8 @@ included in its commits.
 - **E9 - Dependency locking:** every runtime package is locked in `requirements.txt`
   (merged in PR #27, 11 December). File hashes and the CI and browser tools' own
   dependencies are not locked.
-- **D3:** CI builds the image; starting and scanning it there (E5, E4) is in review.
-  Docker is not available locally.
+- **D3:** CI builds, starts and scans the image (E5, E4; PR #28). Docker is not
+  available locally.
 - **Figma items 2-6 and 29:** app counterparts are implemented and browser-checked;
   the drawings remain historically open. ProtocolCard is reusable; the primitive library
   is not complete.
@@ -186,7 +186,8 @@ included in its commits.
      `langsmith` from 0.16.10 to 0.16.11, the first releases that use the `meteorjson`
      fork instead. The fork gets security fixes until 31 May 2027.
 
-   In review (E4/E5, 12 December): CI runs the image through `docker-compose.yml` on
+   Merged (E4/E5, PR #28, 12 December; both checks passed in CI on the PR and on
+   `main`): CI runs the image through `docker-compose.yml` on
    synthetic data. The checks cover offline scoring by the pipeline and the console,
    tickets kept in the state volume, non-root volume access and the console server's
    health. CI then scans the image with Grype, pinned by digest, and fails on any
@@ -201,6 +202,13 @@ included in its commits.
    - The smoke test reads the read-only dataset mount from the kernel's mount table: in
      CI, host permissions alone would refuse the write it used to rely on. Codex's first
      review (12 December) found both gaps.
+
+   In review (12 December), small follow-ups: the console keeps its sidebar when the
+   review database cannot be opened (C6); retraining reads Git status without taking
+   the index lock (E10); the Chromium job stops at the first case whose app is broken
+   (E11); and Codex's two minor findings from the E4/E5 review (stacked mounts are
+   refused; a malformed path in the scan report is an unusable report, not a crash).
+   Next: the LangGraph agent constructor (E12) and the CI tools' advisories (E13).
 5. **Figma foundations (27-31)** when quota permits; recheck item 6.
 6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
 

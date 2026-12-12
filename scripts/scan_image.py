@@ -145,6 +145,8 @@ def _finding(match: Any) -> Finding:
     if not isinstance(locations, list):
         raise ValueError("no list of locations")
     paths = [entry.get("path") if isinstance(entry, dict) else None for entry in locations]
+    if not all(isinstance(path, str) and path for path in paths):
+        raise ValueError("a location without a path")
     cpe_only = all(_text(detail, "type") == "cpe-match" for detail in details)
     line_rule = cpe_only and is_image_interpreter(name, kind, version, paths)
     return Finding(
