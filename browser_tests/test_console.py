@@ -42,14 +42,12 @@ def idle(page):
 def open_governance(page):
     page.get_by_text("Feedback governance", exact=True).click()
     expect(page.get_by_role("button", name=re.compile(r"Download cohort audit$"))).to_be_visible()
-    page.wait_for_function(
-        """() => {
+    page.wait_for_function("""() => {
             const button = [...document.querySelectorAll('button')].find(el => el.textContent.includes('Download cohort audit'));
             const expander = button?.closest('[data-testid="stExpander"]');
             if (!expander) return false;
             return expander.getBoundingClientRect().bottom >= button.getBoundingClientRect().bottom;
-        }"""
-    )
+        }""")
 
 
 def analyze(page, *, alert):
@@ -76,8 +74,7 @@ def rows(console, query):
 def layout(console, name):
     page = console.page
     settled(page)
-    geometry = page.evaluate(
-        """() => {
+    geometry = page.evaluate("""() => {
             const rect = el => el.getBoundingClientRect().toJSON();
             const main = document.querySelector('[data-testid=stMain]');
             const sidebar = document.querySelector('[data-testid=stSidebar]');
@@ -89,8 +86,7 @@ def layout(console, name):
                 sidebar: rect(sidebar),
                 header: rect(header), brand: rect(brand),
                 elements: elements.map(el => ({box: rect(el), client: el.clientWidth, scroll: el.scrollWidth}))};
-        }"""
-    )
+        }""")
     assert geometry["documentWidth"] <= geometry["width"]
     assert geometry["mainScrollWidth"] <= geometry["mainWidth"] + 1
     assert geometry["brand"]["right"] <= geometry["header"]["right"] + 1

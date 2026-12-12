@@ -370,8 +370,7 @@ has, hence `--pull --no-cache` above. To upgrade Grype, change the tag and the d
 ### Tests
 
 ```bash
-python -m pip install -c requirements.txt pytest==8.3.4 flake8==7.1.1 \
-  black==24.10.0 pytest-cov==6.0.0 pip-audit==2.7.3
+python -m pip install -c requirements.txt -r requirements-dev.txt
 python -m black --check streamlit_app.py src tests browser_tests scripts
 python -m flake8 streamlit_app.py src tests browser_tests scripts
 python -m pytest --cov --cov-report=term-missing --cov-fail-under=70
@@ -410,23 +409,29 @@ CI runs a **blocking** dependency audit through a reviewed gate:
 python -m scripts.audit_dependencies
 ```
 
-It runs `pip-audit --strict` on the lock, `requirements.txt`, and fails on any advisory
-that is not accepted in [`pip-audit-accepted.txt`](pip-audit-accepted.txt), where an
+It runs `pip-audit --strict` on a lock, `requirements.txt` by default, and fails on any
+advisory that is not accepted in [`pip-audit-accepted.txt`](pip-audit-accepted.txt), where an
 acceptance covers one package and one advisory ID or alias. It also fails when
 pip-audit cannot audit a dependency, leaves out a locked package, or returns a report
 that is incomplete or contradicts its exit status. A list with entries needs a
 review-by date, and the build fails on every run after it, so acceptances cannot
-quietly become permanent. The list is empty: on 11 December 2026 the lock reports no
-advisories.
+quietly become permanent. CI runs it on the runtime lock and on the locks of the test
+and browser tools (`--requirement requirements-dev.txt`, `requirements-browser.txt`).
+The list is empty: on 12 December 2026 none of the three locks reports an advisory.
 
 - **LangChain/LangGraph: cleared.** The 18 advisories reported for the 0.2/0.3 pins
   (across `langchain-core`, `langgraph`, `langgraph-checkpoint`, `langgraph-sdk`,
   `langsmith`, `langchain-openai` and `langchain-anthropic`) are gone after moving to
-  the 1.x releases. LangGraph 1.x takes the system prompt as `prompt=` (it removed
-  `state_modifier`); `create_react_agent` is deprecated there in favour of
-  `langchain.agents.create_agent` but still supported. No real LLM was called while
-  testing this (no API keys or Ollama here); the tests drive the real graph with a
-  local chat model.
+  the 1.x releases. The agent is built with `langchain.agents.create_agent`, which
+  replaced LangGraph's deprecated `create_react_agent` and takes the system prompt as
+  `system_prompt=`. `langchain` 1.4.10 is the newest release that accepts the pinned
+  `langchain-core` 1.7.7 and `langgraph` 1.2. No real LLM was called while testing
+  this (no API keys or Ollama here); the tests drive the real graph with a local chat
+  model.
+- **Test tools: black and pytest upgraded.** black 24.10.0 and pytest 8.3.4, which CI
+  ran, had advisories (PYSEC-2026-2120, PYSEC-2026-2121, GHSA-cg8m-r9f2-5wm2;
+  PYSEC-2026-1845). black 26.12.0 and pytest 9.2.0 fix them; black's 2026 style
+  reformatted four files. The tools are now locked and audited like the runtime.
 - **Pillow: cleared.** The 42 advisories in Pillow 12.3.0 are fixed only in Pillow
   13.0.0, which needs Python 3.11 or later, as does Streamlit 1.67, the first release
   that allows it (`pillow<14`). Python 3.10 reached end of life on 1 October 2026, so
@@ -445,8 +450,8 @@ advisories.
   packages use.
 
 Upgrading an existing environment from the 0.x pins: pip can delete files that
-`langgraph-prebuilt` installed while it removes the old `langgraph`, and then
-`from langgraph.prebuilt import create_react_agent` fails. Use a fresh virtual
+`langgraph-prebuilt` installed while it removes the old `langgraph`, and then imports
+from `langgraph.prebuilt` fail. Use a fresh virtual
 environment, or run `pip install --force-reinstall --no-deps langgraph-prebuilt==1.1.3`
 after upgrading.
 
@@ -454,7 +459,10 @@ after upgrading.
 
 [`requirements.in`](requirements.in) lists the packages the code uses directly.
 `requirements.txt` is generated from it with [uv](https://docs.astral.sh/uv/); don't edit
-it by hand. In an activated Python 3.11 or 3.12 environment:
+it by hand. The test tools (`requirements-dev.in`) and the browser-test tools
+(`requirements-browser.in`) have locks of their own, generated with `requirements.txt` as
+a constraint so that a tool never moves a runtime package. In an activated Python 3.11
+or 3.12 environment:
 
 ```bash
 python -m pip install uv==0.13.14
@@ -466,6 +474,12 @@ python -m uv pip compile requirements.in --universal --python-version 3.11 \
 # to move a package that requirements.in doesn't list, here langsmith
 python -m uv pip compile requirements.in --universal --python-version 3.11 \
   --output-file requirements.txt --upgrade-package langsmith
+
+# after changing a tool pin, and after any change to requirements.txt
+python -m uv pip compile requirements-dev.in --universal --python-version 3.11 \
+  --constraint requirements.txt --output-file requirements-dev.txt
+python -m uv pip compile requirements-browser.in --universal --python-version 3.11 \
+  --constraint requirements.txt --output-file requirements-browser.txt
 ```
 
 uv keeps the versions already in `requirements.txt` unless your change rules them out, so
@@ -521,7 +535,9 @@ tests/            pytest unit tests for ingestion, preprocessing, SHAP, tickets,
 browser_tests/    Playwright console checks against isolated app copies
 requirements.in   packages the code uses directly
 requirements.txt  generated lock of every runtime package, for local, CI and Docker installs
-requirements-browser.txt  browser-test tools, never installed in the Docker image
+requirements-dev.in, requirements-dev.txt          test and audit tools and their lock
+requirements-browser.in, requirements-browser.txt  browser-test tools and their lock
+                  (neither tool set is ever installed in the Docker image)
 pip-audit-accepted.txt  reviewed, dated advisory acceptances (none at present)
 image-scan-accepted.txt reviewed, dated image-vulnerability acceptances (none at present)
 notebooks/
@@ -582,7 +598,7 @@ The separate Agentic-SOC and Unified SOC design work is not yet published as a G
 
 **Challenge:** Modern tool-calling workflows benefit from clearer state handling and more reliable agent execution.
 
-**Fix:** The agent layer uses `langgraph.prebuilt.create_react_agent` and passes the system prompt as `prompt=`, the argument in the pinned LangGraph 1.x release (earlier releases used `state_modifier`, which 1.x removed). LangGraph 1.x marks `create_react_agent` deprecated in favour of `langchain.agents.create_agent`; it is still supported.
+**Fix:** The agent layer uses `langchain.agents.create_agent` on the pinned LangGraph 1.x release and passes the system prompt as `system_prompt=`. It replaced LangGraph's `create_react_agent`, which 1.x deprecated (and which took `prompt=`; earlier releases used `state_modifier`).
 
 **Win:** The orchestration layer is more maintainable and better aligned with current LangChain/LangGraph patterns.
 

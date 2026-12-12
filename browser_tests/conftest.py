@@ -74,6 +74,16 @@ def console(page: Page, app_server, case_artifacts, width, request):
             outbound.append(route.request.url)
             route.abort()
 
+    def save_report() -> None:
+        """Write browser.json, and stop the session if the app itself raised."""
+        report = {
+            "width": width,
+            "page_errors": errors,
+            "blocked_outbound_requests": outbound,
+            "streamlit_exceptions": stop_if_app_raised(page, request.session),
+        }
+        (case_artifacts / "browser.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
     page.context.route("**/*", local_only)
     page.set_viewport_size({"width": width, "height": 1100})
     page.set_default_timeout(30_000)
@@ -86,7 +96,7 @@ def console(page: Page, app_server, case_artifacts, width, request):
             "template"
         )
     except AssertionError:
-        stop_if_app_raised(page, request.session)  # an app that fails as it starts
+        save_report()  # an app that fails as it starts still gets its report
         raise
     if width < 600:
         collapse = page.get_by_role("button", name="Collapse sidebar", exact=True)
@@ -99,13 +109,7 @@ def console(page: Page, app_server, case_artifacts, width, request):
     try:
         yield Console(page, workspace, case_artifacts)
     finally:
-        report = {
-            "width": width,
-            "page_errors": errors,
-            "blocked_outbound_requests": outbound,
-            "streamlit_exceptions": stop_if_app_raised(page, request.session),
-        }
-        (case_artifacts / "browser.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        save_report()
         expect(page.locator(APP_EXCEPTION)).to_have_count(0)
         assert not errors, f"Browser JavaScript errors: {errors}"
         assert not outbound, f"Unexpected external browser requests: {outbound}"

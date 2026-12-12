@@ -102,11 +102,14 @@ jsonschema-specifications==2025.9.1
     # via jsonschema
 kiwisolver==1.5.1
     # via matplotlib
+langchain==1.4.10
+    # via -r requirements.in
 langchain-anthropic==1.7.10
     # via -r requirements.in
 langchain-core==1.7.7
     # via
     #   -r requirements.in
+    #   langchain
     #   langchain-anthropic
     #   langchain-ollama
     #   langchain-openai
@@ -123,7 +126,9 @@ langchain-protocol==0.0.22
     #   langchain-core
     #   langgraph-sdk
 langgraph==1.2.25
-    # via -r requirements.in
+    # via
+    #   -r requirements.in
+    #   langchain
 langgraph-checkpoint==4.3.2
     # via
     #   langgraph
@@ -200,6 +205,7 @@ pyarrow==25.0.1
 pydantic==2.14.4
     # via
     #   anthropic
+    #   langchain
     #   langchain-anthropic
     #   langchain-core
     #   langgraph
