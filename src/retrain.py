@@ -108,8 +108,11 @@ def _code_provenance(root: Path) -> dict:
             check=True,
         )
         commit = result.stdout.strip()
+        # Without --no-optional-locks, `git status` may rewrite the index under
+        # .git/index.lock; cut off by the timeout, it can leave that lock behind and
+        # block the next commit.
         result = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "--no-optional-locks", "status", "--porcelain"],
             cwd=root,
             capture_output=True,
             text=True,

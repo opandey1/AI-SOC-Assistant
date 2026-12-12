@@ -444,11 +444,23 @@ with st.sidebar:
         )
     )
 
-result_database = str(Path(database_value).resolve())
+try:
+    result_database = str(Path(database_value).resolve())
+    store = FeedbackStore(Path(result_database))
+except (OSError, ValueError, sqlite3.Error) as exc:
+    # A folder, a file that is not SQLite, or a place this user cannot write. Stop
+    # below the sidebar, which stays usable so the path can be corrected.
+    LOGGER.warning("review_database_unusable type=%s", type(exc).__name__)
+    st.error(
+        ("Review not saved. " if pending_review is not None else "")
+        + "The review database could not be opened. Under **Review database** in the "
+        "sidebar, enter a SQLite file, or a new file in a folder you can write to.",
+        icon=":material/error:",
+    )
+    st.stop()
 if st.session_state.get("triage_database") != result_database:
     reset_triage_result()
     st.session_state.triage_database = result_database
-store = FeedbackStore(Path(result_database))
 active_model_path = str(selected_artifact) if model_mode == "Retrained" else None
 
 st.html(

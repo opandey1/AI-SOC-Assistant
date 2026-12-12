@@ -66,16 +66,29 @@ MOUNTINFO = """\
 def test_mount_flags_come_from_each_mount_point(tmp_path):
     flags = checks.mount_flags(MOUNTINFO)
     assert flags["/app/data"] == "ro" and flags["/app/state"] == "rw"
-    assert flags["/app/models"] == "ro"  # the mount listed last is the one in use
+    assert flags["/app/models"] == "stacked"  # no single answer; the smoke test refuses it
     assert flags["/app/my data"] == "rw"
     (tmp_path / "mountinfo").write_text(MOUNTINFO, encoding="utf-8")
     assert checks.mounts(Path("/app"), tmp_path / "mountinfo") == {
         "state": "rw",
-        "models": "ro",
+        "models": "stacked",
         "data": "ro",
     }
     assert checks.mounts(Path("/srv"), tmp_path / "mountinfo") == dict.fromkeys(checks.FOLDERS)
     assert checks.mounts(Path("/app"), tmp_path / "absent") == dict.fromkeys(checks.FOLDERS)
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)], ids=["parent-first", "child-first"])
+def test_stacked_mounts_are_refused_whatever_their_order(order):
+    """Codex's probe: a read-write child with a lower mount ID listed before its read-only
+    parent. Row order says nothing about which mount is in use."""
+
+    rows = (
+        "2001 1000 8:1 /x /app/data ro,relatime - ext4 /dev/root rw",
+        "1999 2001 8:1 /y /app/data rw,relatime - ext4 /dev/root rw",
+    )
+    text = "\n".join(rows[index] for index in order) + "\n"
+    assert checks.mount_flags(text)["/app/data"] == "stacked"
 
 
 def test_the_console_scores_the_dos_row_and_stores_its_ticket(application, capsys):
