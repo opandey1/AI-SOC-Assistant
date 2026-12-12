@@ -1,0 +1,10 @@
+# Image vulnerabilities accepted after review. scripts/scan_image.py fails the build on
+# any vulnerability with a fix the image can take that is not listed here, and on every
+# run after review-by. Vulnerabilities without such a fix are listed by the scan but never
+# fail it, so they do not belong here.
+#
+# None are accepted.
+#
+# To accept one, record why and add a review-by date (required whenever the list has
+# entries). Format: review-by: YYYY-MM-DD, then one '<package> <vulnerability ID>' per
+# line, using the package name and ID or alias that the scan prints.
