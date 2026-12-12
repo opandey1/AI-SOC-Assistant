@@ -92,23 +92,48 @@ Each detected attack family maps to a MITRE ATT&CK tactic, giving analysts a sha
 
 ## Quickstart
 
-Use CPython **3.11 or 3.12**. Other versions are not part of the supported or CI-tested matrix. Python 3.10 was dropped on 6 December 2026: it reached end of life on 1 October 2026, and the pinned Streamlit 1.68 and Pillow 13 need 3.11 or later.
+Use CPython **3.11 or 3.12**. Other versions are not part of the supported or CI-tested matrix. Python 3.10 was dropped on 6 December 2026: it reached end of life on 1 October 2026, and the pinned Streamlit 1.68 and Pillow 13 need 3.11 or later. The locked numpy 1.26.4 has no build for 3.13 or later.
+
+Name the version when you create the environment: a bare `python` may be a newer Python
+(on Windows, often the Microsoft Store's). Use `3.11` in place of `3.12` for Python 3.11.
+
+Linux and macOS:
 
 ```bash
 git clone https://github.com/opandey1/AI-SOC-Assistant.git
 cd AI-SOC-Assistant
-python -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
+python --version   # must report 3.11 or 3.12
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip check
 ```
 
+Windows PowerShell, with the `py` launcher that the python.org installer provides:
+
+```powershell
+git clone https://github.com/opandey1/AI-SOC-Assistant.git
+cd AI-SOC-Assistant
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python --version   # must report 3.11 or 3.12
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip check
+```
+
+To switch Python versions, delete `.venv` and start again. Running `venv` over an
+existing environment changes its Python but keeps the packages built for the old one,
+so numpy and most other compiled packages fail to load. The console then stops with a
+message naming the mismatch, and `python -m pip check` reports those packages as not
+supported on this platform.
+
 `requirements.txt` is a lock: it fixes every runtime package at one version, for local
 installs, CI and Docker alike. `python -m scripts.check_environment` tells you whether an
 environment matches it. To change a version, see [Updating dependencies](#updating-dependencies).
 
-On Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1` instead. Then place `KDDTrain+.txt` and `KDDTest+.txt` in `data/`; see [data/README.md](data/README.md) for the official source, reference checksums, and verification procedure.
+Then place `KDDTrain+.txt` and `KDDTest+.txt` in `data/`; see [data/README.md](data/README.md) for the official source, reference checksums, and verification procedure.
 
 Run the deterministic offline path:
 
@@ -488,9 +513,14 @@ the diff shows exactly what moves. (`--upgrade` moves everything at once.) Then:
 1. Review the diff. The comment under each package says what requires it.
 2. Install the lock into a **new** environment and run
    `python -m scripts.check_environment --exact`. pip doesn't remove packages that have
-   left the lock, so an old environment can keep them, vulnerable ones included.
+   left the lock, so an old environment can keep them, vulnerable ones included. Then
+   install a tool lock and check both together, as CI does:
+   `python -m scripts.check_environment --exact --requirement requirements.txt --requirement requirements-dev.txt`
+   (or `requirements-browser.txt`). pip installs whatever a tool needs, so this is
+   what catches a tool dependency that its lock leaves out.
 3. Run the audit, the unit tests and the browser tests. Merge only when CI passes: it
-   repeats the comparison on Linux with Python 3.11 and 3.12 and inside the Docker image.
+   repeats these comparisons on Linux with Python 3.11 and 3.12 and inside the Docker
+   image.
 
 The check also converts a pandas table to PyArrow, because `pip check` alone missed a
 PyArrow release that couldn't be imported beside NumPy 1.26. Linux is tested in CI and
@@ -513,6 +543,7 @@ src/
   model_registry.py     candidate bundles, promotion, rollback and selection history
   governance_errors.py  reason codes for actionable retraining and registry failures
   pipeline.py     runnable command-line pipeline
+  python_support.py     supported-Python check the console runs before loading numpy
   queue_health.py read-only review-queue counts and aging
   triage_assessor.py    advisory triage verdicts and their metrics (backtest only)
   retrain.py      analyst-feedback Random Forest update
@@ -525,7 +556,7 @@ scripts/
   generate_evolution_pdf.py   two-page engineering evolution brief generator
   download_unsw_nb15.py       checksum-verified external dataset downloader
   audit_dependencies.py       blocking pip-audit gate with reviewed acceptances
-  check_environment.py        compares an installation with the lock; pandas-to-PyArrow check
+  check_environment.py        compares an installation with one or more locks; Python and pandas-to-PyArrow checks
   smoke_test_container.py     runs the Docker image through Compose and checks it works
   container_checks.py         in-container checks for the smoke test, mounted read-only
   scan_image.py               blocking Grype scan of the Docker image
