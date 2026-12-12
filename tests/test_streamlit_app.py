@@ -24,6 +24,7 @@ from __future__ import annotations
 
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
@@ -523,6 +524,52 @@ def test_an_unusable_review_database_keeps_the_sidebar_usable(
     assert not app.error
     assert app.header[0].value == "Connection triage"
     assert (app_workspace / "reviews.db").is_file()
+
+
+def _check_loop_recovery(app_workspace, isolated_review_store, monkeypatch, loop: Path) -> None:
+    real_store, workspace = FeedbackStore, app_workspace.resolve()
+    monkeypatch.setattr(
+        "src.feedback.FeedbackStore",
+        lambda path: (
+            real_store(path) if workspace in Path(path).resolve().parents else isolated_review_store
+        ),
+    )
+    app = _run()
+    app.sidebar.text_input[0].set_value(str(loop)).run()
+    _assert_clean(app, "review database path in a symlink loop")
+    assert app.error[0].value.startswith("The review database could not be opened.")
+    assert not app.header
+    app.sidebar.text_input[0].set_value(str(app_workspace / "reviews.db")).run()
+    _assert_clean(app, "corrected review database")
+    assert not app.error and app.header[0].value == "Connection triage"
+
+
+def test_a_review_database_path_in_a_symlink_loop_is_reported(
+    app_workspace, isolated_review_store, monkeypatch
+):
+    """Python 3.11 and 3.12 raise RuntimeError from Path.resolve() for a symlink loop
+    (3.13 raises OSError), which the recovery did not catch."""
+
+    original = Path.resolve
+
+    def resolve(self, *args, **kwargs):
+        if self.name == "loop.db":
+            raise RuntimeError(f"Symlink loop from {str(self)!r}")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    _check_loop_recovery(
+        app_workspace, isolated_review_store, monkeypatch, app_workspace / "loop.db"
+    )
+
+
+def test_a_real_symlink_loop_is_reported(app_workspace, isolated_review_store, monkeypatch):
+    loop = app_workspace / "loop.db"
+    try:
+        os.symlink(loop, loop)  # a link to itself
+    except (OSError, NotImplementedError):
+        pytest.skip("this system does not let the test create a symbolic link")
+    _check_loop_recovery(app_workspace, isolated_review_store, monkeypatch, loop)
 
 
 def test_model_operations_does_not_claim_candidate_validation(app_workspace):

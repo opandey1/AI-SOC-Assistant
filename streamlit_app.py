@@ -350,6 +350,16 @@ def reset_triage_result() -> None:
         st.session_state[key] = value
 
 
+def resolve_database_path(value: str) -> Path:
+    """The review database's absolute path. For a symlink loop Python 3.11 and 3.12 raise
+    RuntimeError, where 3.13 raises OSError; either way the path cannot be used."""
+
+    try:
+        return Path(value).resolve()
+    except RuntimeError as exc:
+        raise OSError("the review database path loops through symbolic links") from exc
+
+
 def remember_review_target(database: str, ticket_id: int, review_key: str) -> None:
     # The submit callback runs before the queue refresh can clear the row selection.
     st.session_state.pending_review = (database, ticket_id, review_key)
@@ -445,7 +455,7 @@ with st.sidebar:
     )
 
 try:
-    result_database = str(Path(database_value).resolve())
+    result_database = str(resolve_database_path(database_value))
     store = FeedbackStore(Path(result_database))
 except (OSError, ValueError, sqlite3.Error) as exc:
     # A folder, a file that is not SQLite, or a place this user cannot write. Stop
