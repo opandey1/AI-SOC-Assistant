@@ -139,11 +139,13 @@ included in its commits.
   components with variants (Button, Input, SegmentedItem and SegmentedControl,
   FilterChip, Callout, StatusBadge, ProgressTrack, KeyValueRow, EmptyState), but the
   screens still draw their own buttons, inputs, filters, callouts and badges. The
-  Foundations page also records three contrast findings for the owner, which apply to
-  the app too:
-  - text/tertiary is 4.01:1 on panels;
-  - the primary button label is 3.32:1;
-  - input borders are 1.53:1.
+  Foundations page also records three contrast findings for the owner (PENDING_ITEMS
+  C7). The app and the Figma file keep these colours separately, so each needs its own
+  change:
+  - text/tertiary `#6B7688` is 4.01:1 on the panel surface in both (4.5:1 needed);
+  - the primary button label is 3.32:1 in Figma (`#E8ECF3` on `#7C6CF6`) and 3.94:1
+    in the app (`#FFFFFF`), both below 4.5:1;
+  - the app's Source IP border, `#2E3746` on `#10141C`, is 1.54:1 (3:1 needed).
 
 ## Next Work, In Order
 
