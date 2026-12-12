@@ -477,3 +477,30 @@ Verification, local Python 3.10.12 shim and Chromium 158:
   duplicate-element failure.
 - On the unmodified app, the full suite passed (27 cases, 24 clean console reports),
   and three further runs of the candidate workflow at 320 and 390 px passed.
+
+## Stopping on a Broken App - 12 December 2026
+
+PR #26's first CI run failed in every Chromium case because the console itself could
+not run (PyArrow 26 refused NumPy 1.x at import). Each case waited out its own timeouts,
+and the job hit its 20-minute limit. The unit jobs had already failed on the same error.
+
+- **Change.** The browser session now stops after the first case whose console server
+  does not start, or whose page shows a Streamlit exception, whether during start-up or
+  at the end of the case. Every later case would fail the same way, only slower. Any
+  other failure, including a flaky one, still lets the rest of the suite run.
+  - The run fails with pytest's usual status and a closing line that says why.
+  - `browser.json` records each case's number of Streamlit exceptions.
+- **Not chosen:** making the Chromium job wait for the unit jobs (`needs:`). That would
+  add about five minutes to every green run.
+
+Verification, Windows, Python 3.12.14 and Playwright's Chromium:
+
+- An app copy that raises just after its CSS loads: the session stopped after the
+  first case (1 error, 40 s), with "the console raised a Streamlit exception; later
+  cases would only time out". Without the change, each of the 20 console cases would
+  have waited out its timeouts.
+- An app copy with an invalid `.streamlit/config.toml`, whose server never became
+  ready: the session stopped after the first case's 45 s start-up limit, with "the
+  console's server did not start; see server.log".
+- On the unmodified app, the full suite passed (27 cases in 6 min 17 s, 24 clean
+  console reports).

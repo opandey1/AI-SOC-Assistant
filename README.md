@@ -396,7 +396,9 @@ python -m pytest browser_tests --browser chromium --tracing retain-on-failure \
 ```
 
 The separate Chromium CI job is blocking and uploads screenshots, logs and failure
-traces. Linux uses `python -m playwright install --with-deps chromium`. These are
+traces. It stops at the first case whose console server doesn't start or whose page
+shows a Streamlit exception, since every later case would only wait out its timeouts.
+Linux uses `python -m playwright install --with-deps chromium`. These are
 functional/layout checks, not model-quality or pixel-diff benchmarks. See the
 [browser-testing design, commands and limits](docs/browser_testing.md).
 
