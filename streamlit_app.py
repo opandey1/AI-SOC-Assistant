@@ -12,8 +12,18 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
-import pandas as pd
 import streamlit as st
+
+from src.python_support import environment_problem
+
+# Checked before pandas loads numpy, which reports a .venv whose Python changed under its
+# packages as "you should not try to import numpy from its source directory".
+ENVIRONMENT_PROBLEM = environment_problem()
+if ENVIRONMENT_PROBLEM:
+    st.error(ENVIRONMENT_PROBLEM)
+    st.stop()
+
+import pandas as pd
 
 from src import ui
 from src.agent import normalize_source_ip

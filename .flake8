@@ -3,6 +3,10 @@ max-line-length = 100
 # Black owns line length and formatting; E501/E203/W503 conflict with it and
 # with intentionally long string literals (prompts, SPL templates).
 extend-ignore = E203, E501, W503
+# The console checks its Python (src/python_support.py) before importing pandas, so the
+# imports after that check are deliberately below code.
+per-file-ignores =
+    streamlit_app.py: E402
 exclude =
     .git,
     .venv,
