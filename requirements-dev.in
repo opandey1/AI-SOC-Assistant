@@ -1,0 +1,11 @@
+# Tools for tests, coverage, lint, formatting and the dependency audit: CI's unit jobs
+# and local checks. requirements-dev.txt is the lock generated from this file, with
+# requirements.txt as a constraint so that installing a tool never moves a runtime
+# package. See "Updating dependencies" in README.md. Never installed in the image.
+# black 26.12.0 and pytest 9.2.0 (12 December 2026): 24.10.0 and 8.3.4 had advisories
+# (black PYSEC-2026-2120, PYSEC-2026-2121, GHSA-cg8m-r9f2-5wm2; pytest PYSEC-2026-1845).
+black==26.12.0
+flake8==7.1.1
+pip-audit==2.7.3
+pytest==9.2.0
+pytest-cov==6.0.0

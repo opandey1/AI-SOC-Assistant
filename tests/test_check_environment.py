@@ -120,3 +120,17 @@ def test_the_committed_lock_carries_every_direct_pin_and_no_test_tool():
     assert len(locked) > len(direct)
     tools = {"pytest", "pytest-cov", "pytest-playwright", "playwright", "black", "flake8"}
     assert not (tools | {"pip-audit"}) & locked.keys()
+
+
+@pytest.mark.parametrize("tools", ["dev", "browser"])
+def test_each_tool_lock_carries_its_pins_and_agrees_with_the_runtime_lock(tools):
+    # A pin edited in requirements-<tools>.in without regenerating the lock fails here, as
+    # does a tool lock generated without requirements.txt as its constraint.
+    def lock(name):
+        return check.read_lock((check.PROJECT_ROOT / name).read_text(encoding="utf-8"))
+
+    locked, direct = lock(f"requirements-{tools}.txt"), lock(f"requirements-{tools}.in")
+    runtime = lock("requirements.txt")
+    assert {name: locked.get(name) for name in direct} == direct
+    shared = locked.keys() & runtime.keys()
+    assert {name: locked[name] for name in shared} == {name: runtime[name] for name in shared}

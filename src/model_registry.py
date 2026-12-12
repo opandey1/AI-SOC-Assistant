@@ -94,8 +94,7 @@ class ModelRegistry:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 10000")
         if initialize:
-            connection.executescript(
-                """
+            connection.executescript("""
                 CREATE TABLE IF NOT EXISTS candidates (
                     id TEXT PRIMARY KEY, created_at TEXT NOT NULL, manifest TEXT NOT NULL
                 );
@@ -108,8 +107,7 @@ class ModelRegistry:
                     id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, action TEXT NOT NULL,
                     actor TEXT NOT NULL, old_model TEXT, new_model TEXT, generation INTEGER NOT NULL
                 );
-            """
-            )
+            """)
         try:
             with connection:
                 yield connection

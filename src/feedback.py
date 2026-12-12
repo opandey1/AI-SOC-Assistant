@@ -87,8 +87,7 @@ class FeedbackStore:
 
     def _initialize(self) -> None:
         with self._connect() as connection:
-            connection.executescript(
-                """
+            connection.executescript("""
                 CREATE TABLE IF NOT EXISTS tickets (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_id TEXT NOT NULL UNIQUE,
@@ -134,8 +133,7 @@ class FeedbackStore:
                     ON tickets(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_reviews_ticket_id
                     ON reviews(ticket_id, id DESC);
-                """
-            )
+                """)
 
     def log_analysis(
         self,
@@ -332,14 +330,11 @@ class FeedbackStore:
     def feedback_examples(self) -> list[FeedbackExample]:
         """Latest false-positive rows for legacy explicit-output fitting, not consensus."""
 
-        query = (
-            self._select_with_latest_review()
-            + """
+        query = self._select_with_latest_review() + """
             WHERE r.disposition = 'false_positive'
               AND r.corrected_class IS NOT NULL
             ORDER BY t.id
         """
-        )
         with self._connect() as connection:
             rows = connection.execute(query).fetchall()
         return [
@@ -365,14 +360,12 @@ class FeedbackStore:
 
     @staticmethod
     def _review_rows(connection) -> list[dict[str, Any]]:
-        rows = connection.execute(
-            """
+        rows = connection.execute("""
             SELECT t.id AS ticket_id, t.event_id, t.raw_record_json,
                    r.id AS review_id, r.reviewed_by, r.disposition, r.corrected_class
             FROM reviews AS r JOIN tickets AS t ON t.id = r.ticket_id
             ORDER BY r.id
-            """
-        ).fetchall()
+            """).fetchall()
         return [
             {
                 **{key: row[key] for key in row.keys() if key != "raw_record_json"},
@@ -387,9 +380,7 @@ class FeedbackStore:
             reviewed = int(
                 connection.execute("SELECT COUNT(DISTINCT ticket_id) FROM reviews").fetchone()[0]
             )
-            false_positives = int(
-                connection.execute(
-                    """
+            false_positives = int(connection.execute("""
                     SELECT COUNT(*)
                     FROM tickets AS t
                     JOIN reviews AS r ON r.id = (
@@ -400,9 +391,7 @@ class FeedbackStore:
                         LIMIT 1
                     )
                     WHERE r.disposition = 'false_positive'
-                    """
-                ).fetchone()[0]
-            )
+                    """).fetchone()[0])
         return {
             "total": total,
             "reviewed": reviewed,
