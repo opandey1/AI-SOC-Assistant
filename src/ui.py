@@ -673,10 +673,16 @@ def verdict_card(
     isolation_score: float,
     isolation_threshold: float,
     alert_reason: str,
+    rf_class: str,
 ) -> str:
-    """Render the hero verdict card. Score bars mirror the fusion rule in src.train."""
+    """Render the hero verdict card. Score bars mirror the fusion rule in src.train.
 
-    tone = family_color(predicted_class)
+    `predicted_class` is the fused verdict shown in the chip. The Random Forest row shows
+    `rf_class`, the forest's own prediction: when only Isolation Forest raises the alert,
+    the verdict is "anomaly" while the forest still predicts a family, usually normal.
+    """
+
+    tone = family_color(rf_class)
     edge = TOKENS["status-alert"] if is_alert else TOKENS["status-ok"]
     state = (
         pill("REQUIRES ANALYST VALIDATION", TOKENS["status-alert"], dot=False)
@@ -690,7 +696,7 @@ def verdict_card(
             f"{rf_confidence:.1%}",
             rf_confidence,
             tone,
-            f"Predicted class: {predicted_class}",
+            f"Predicted class: {rf_class}",
         ),
         (
             "ISOLATION FOREST RISK",

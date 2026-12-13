@@ -356,6 +356,9 @@ def test_isolation_only_alert_keeps_shap_tied_to_rf_normal(triage_runtime):
     assert "SHAP evidence for Random Forest class: normal" in _html(app)
     assert "Isolation Forest signal" in _html(app)
     assert "Normal verdict" not in _html(app)
+    # C8: the verdict card's forest row names the forest's class, not the fused verdict.
+    assert "Predicted class: normal" in _html(app)
+    assert "Predicted class: anomaly" not in _html(app)
     triage_runtime.store.log_analysis.assert_called_once()
 
 

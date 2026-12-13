@@ -194,6 +194,7 @@ def show_analysis(analysis: ConnectionAnalysis, ticket_id: int | None) -> None:
             isolation_score=score.isolation_score,
             isolation_threshold=float(analysis.evidence.get("isolation_threshold", 0.7)),
             alert_reason=score.alert_reason,
+            rf_class=rf_class,
         )
     )
 
