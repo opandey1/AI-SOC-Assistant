@@ -1229,6 +1229,27 @@ def test_candidate_weight_caption_states_each_class_budget(candidate_view):
     )
 
 
+def test_candidate_tiles_follow_the_selection_not_the_latest_record(candidate_view, monkeypatch):
+    """C9: an older record chosen in Candidate selection must not be headed LATEST."""
+
+    from src.model_registry import ModelRegistry
+
+    older = dict(candidate_view.candidate, id="b" * 32, created_at="2026-10-08T00:00:00Z")
+    reports = {
+        candidate_view.candidate["id"]: candidate_view.report,
+        older["id"]: dict(candidate_view.report, model_version="older-version-0001"),
+    }
+    monkeypatch.setattr(ModelRegistry, "candidates", lambda self: [candidate_view.candidate, older])
+    monkeypatch.setattr(ModelRegistry, "report", lambda self, candidate_id: reports[candidate_id])
+    app = _candidate_app()
+    assert "SELECTED CANDIDATE" in _html(app) and "LATEST CANDIDATE" not in _html(app)
+    app.selectbox(key="candidate_selection").select(older["id"]).run()
+    _assert_clean(app, "older candidate selected")
+    assert "SELECTED CANDIDATE" in _html(app)
+    assert "version-0001" in _html(app)  # the VERSION tile shows the last 12 characters
+    assert "ic-candidate" not in _html(app)  # not the newer "synthetic-candidate"
+
+
 def _plan(report):
     return report["feedback_governance"]["weights"]
 
