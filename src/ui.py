@@ -22,9 +22,12 @@ TOKENS: dict[str, str] = {
     "border-subtle": "#232A36",
     "border-default": "#2E3746",
     "border-strong": "#3D4859",
+    # Boundaries of native inputs and controls: theme.borderColor in
+    # .streamlit/config.toml. At least 3:1 on every surface (WCAG 1.4.11).
+    "border-control": "#606B80",
     "text-primary": "#E8ECF3",
     "text-secondary": "#9BA6B8",
-    "text-tertiary": "#6B7688",
+    "text-tertiary": "#798496",
     "accent": "#7C6CF6",
     "accent-hover": "#9B8DF9",
     "status-alert": "#F0453A",
@@ -49,6 +52,24 @@ DISPOSITION_COLORS: dict[str, str] = {
     "unreviewed": "#F59E0B",
 }
 
+# Text drawn in a palette colour uses a lighter foreground of the same hue that keeps
+# 4.5:1 (WCAG 1.4.3) on that colour's own 10-16% tints over every bg-* surface.
+# Fills, borders, bars and dots keep the base colour. Colours not listed already pass.
+_READABLE_TEXT: dict[str, str] = {
+    TOKENS["status-alert"]: "#F25E55",  # also DoS and confirmed attack
+    FAMILY_COLORS["u2r"]: "#EE5BA4",
+    TOKENS["accent"]: TOKENS["accent-hover"],
+    FAMILY_COLORS["unknown"]: "#8A94A3",
+    TOKENS["text-tertiary"]: "#8A94A3",
+}
+
+
+def text_color(color: str) -> str:
+    """Return the readable foreground for text drawn in a palette colour."""
+
+    return _READABLE_TEXT.get(color.upper(), color)
+
+
 _FONT_STACK = (
     'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
 )
@@ -65,7 +86,7 @@ def _token_block() -> str:
 # Native pills expose sibling buttons in CORRECTABLE_CLASSES order (tested below).
 _REVIEW_FAMILY_STYLES = "\n".join(
     f".st-key-review_corrected_class button:nth-child({index}) "
-    f"{{ --soc-family-color: {color}; }}"
+    f"{{ --soc-family-color: {color}; --soc-family-text: {text_color(color)}; }}"
     for index, (family, color) in enumerate(
         ((family, color) for family, color in FAMILY_COLORS.items() if family != "unknown"),
         start=1,
@@ -365,11 +386,15 @@ code, pre, kbd, samp {{ font-family: var(--soc-mono) !important; }}
 }}
 {_REVIEW_FAMILY_STYLES}
 .st-key-review_corrected_class button {{
-    min-height: 36px; letter-spacing: 0; color: var(--soc-family-color);
+    min-height: 36px; letter-spacing: 0; color: var(--soc-family-text);
     border-color: color-mix(in srgb, var(--soc-family-color) 50%, var(--soc-border-default));
 }}
-.st-key-review_corrected_class [data-testid="stButtonGroup"] button[aria-checked="true"] {{
-    color: var(--soc-family-color);
+/* The second selector outranks Streamlit's selected hover and focus rule, which would
+   otherwise draw accent text on a 20% accent tint (3.96:1). */
+.st-key-review_corrected_class [data-testid="stButtonGroup"] button[aria-checked="true"],
+.st-key-review_corrected_class [data-testid="stButtonGroup"]
+button[aria-checked="true"]:is([data-hovered], [data-focus-visible]) {{
+    color: var(--soc-family-text);
     background: color-mix(in srgb, var(--soc-family-color) 15%, var(--soc-bg-surface));
     border-color: var(--soc-family-color);
 }}
@@ -465,6 +490,31 @@ div[data-testid="stDataFrame"] {{ border-radius: 10px; }}
 .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {{
     border-radius: 8px; font-weight: 600; font-size: 13px;
 }}
+/* No theme option sets a primary button's label. White on the accent is 3.94:1, so
+   labels use the canvas colour (4.94:1). Streamlit darkens the fill on hover and
+   keyboard focus, which would drop that label to about 2.5:1, so those states use
+   accent-hover (7.01:1). Disabled buttons keep Streamlit's own styling. */
+.stButton > button[kind="primary"]:not(:disabled),
+.stFormSubmitButton > button[kind="primaryFormSubmit"]:not(:disabled),
+.stDownloadButton > button[kind="primary"]:not(:disabled) {{
+    color: var(--soc-bg-canvas);
+}}
+.stButton > button[kind="primary"]:not(:disabled):is(:hover, :focus-visible),
+.stFormSubmitButton > button[kind="primaryFormSubmit"]:not(:disabled):is(:hover, :focus-visible),
+.stDownloadButton > button[kind="primary"]:not(:disabled):is(:hover, :focus-visible) {{
+    background-color: var(--soc-accent-hover); border-color: var(--soc-accent-hover);
+}}
+.stButton > button[kind="primary"]:not(:disabled):active,
+.stFormSubmitButton > button[kind="primaryFormSubmit"]:not(:disabled):active,
+.stDownloadButton > button[kind="primary"]:not(:disabled):active {{
+    background-color: var(--soc-accent); border-color: var(--soc-accent);
+}}
+/* A selected segmented option draws the accent on its own 10-20% tint: 3.96-4.21:1
+   measured. Accent-hover keeps at least 5.6:1 on those tints. Streamlit marks states
+   with React Aria data attributes; the group class outranks its hover and focus rule. */
+.stButtonGroup button[data-variant="segmented_control"][data-selected]:not([data-disabled]) {{
+    color: var(--soc-accent-hover);
+}}
 div[data-testid="stExpander"] details {{
     background: var(--soc-bg-surface);
     border: 1px solid var(--soc-border-subtle);
@@ -516,7 +566,7 @@ def pill(text: str, color: str, *, dot: bool = True) -> str:
     marker = f'<span class="soc-dot" style="background:{color}"></span>' if dot else ""
     return (
         f'<span class="soc-pill" style="background:{_tint(color, 0.16)};'
-        f'border:1px solid {_tint(color, 0.40)};color:{color}">'
+        f'border:1px solid {_tint(color, 0.40)};color:{text_color(color)}">'
         f"{marker}{escape(str(text))}</span>"
     )
 
@@ -560,7 +610,8 @@ def tile(
     return (
         '<div class="soc-tile">'
         f'<div class="soc-tile-label">{escape(str(label))}</div>'
-        f'<div class="soc-tile-value{size_class}" style="color:{tone}">{escape(str(value))}</div>'
+        f'<div class="soc-tile-value{size_class}" style="color:{text_color(tone)}">'
+        f"{escape(str(value))}</div>"
         f"{note_html}</div>"
     )
 
@@ -571,7 +622,9 @@ def tile_row(tiles: Iterable[str]) -> str:
 
 def callout(title: str, body: str, color: str) -> str:
     heading = (
-        f'<div class="title" style="color:{color}">{escape(str(title))}</div>' if title else ""
+        f'<div class="title" style="color:{text_color(color)}">{escape(str(title))}</div>'
+        if title
+        else ""
     )
     return (
         f'<div class="soc-callout" style="background:{_tint(color, 0.10)};'
@@ -585,7 +638,7 @@ def callout(title: str, body: str, color: str) -> str:
 def kv_block(rows: Sequence[tuple[str, str, str | None]]) -> str:
     body = "".join(
         f'<div class="soc-kv-row"><span class="soc-kv-k">{escape(str(key))}</span>'
-        f'<span class="soc-kv-v" style="color:{tone or TOKENS["text-primary"]}">'
+        f'<span class="soc-kv-v" style="color:{text_color(tone or TOKENS["text-primary"])}">'
         f"{escape(str(value))}</span></div>"
         for key, value, tone in rows
     )
@@ -597,8 +650,9 @@ def cohort_table(rows: Sequence[tuple[int, str, str, str]]) -> str:
 
     body = "".join(
         f"<tr><td>{escape('#' + str(ticket_id))}</td><td>{escape(str(event_id))}</td>"
-        f'<td style="color:{family_color(predicted)}">{escape(str(predicted))}</td>'
-        f'<td style="color:{family_color(corrected)}">{escape(str(corrected))}</td></tr>'
+        f'<td style="color:{text_color(family_color(predicted))}">{escape(str(predicted))}</td>'
+        f'<td style="color:{text_color(family_color(corrected))}">{escape(str(corrected))}</td>'
+        "</tr>"
         for ticket_id, event_id, predicted, corrected in rows
     )
     return (
@@ -657,7 +711,8 @@ def verdict_card(
         '<div class="soc-score">'
         '<div class="soc-score-top">'
         f'<span class="soc-score-label">{escape(label)}</span>'
-        f'<span class="soc-score-value" style="color:{colour}">{escape(value)}</span></div>'
+        f'<span class="soc-score-value" style="color:{text_color(colour)}">'
+        f"{escape(value)}</span></div>"
         f"{track(ratio, colour)}"
         f'<div class="soc-score-note">{escape(note)}</div></div>'
         for label, value, ratio, colour, note in scores
@@ -705,7 +760,8 @@ def evidence_rows(
             '<div class="soc-evidence-row"><div class="soc-evidence-head">'
             f'<span class="soc-evidence-feature">{escape(str(driver.get("feature", "")))}</span>'
             f'<span class="soc-evidence-value">{escape(value_text)}</span>'
-            f'<span class="soc-tag" style="background:{_tint(colour, 0.14)};color:{colour}">'
+            f'<span class="soc-tag" style="background:{_tint(colour, 0.14)};'
+            f'color:{text_color(colour)}">'
             f"{tag}</span></div>"
             f"{track(magnitude / peak, colour, opacity=0.85)}</div>"
         )
@@ -719,7 +775,7 @@ def protocol_card(
         '<div class="soc-proto"><div class="soc-proto-top"><div class="soc-proto-identity">'
         f'<div class="soc-proto-name">{escape(str(name))}</div>'
         f'<div class="soc-proto-set">{escape(str(dataset))}</div></div>'
-        f'<div class="soc-proto-acc" style="color:{color}">{accuracy:.2%}'
+        f'<div class="soc-proto-acc" style="color:{text_color(color)}">{accuracy:.2%}'
         f'<div class="soc-proto-f1">macro F1 {macro_f1:.4f}</div></div></div>'
         f"{track(accuracy, color)}"
         f'<div class="soc-proto-blurb">{escape(str(blurb))}</div></div>'
@@ -740,13 +796,13 @@ def empty_state(icon_svg: str, title: str, body: str) -> str:
 
 ICON_SCAN = (
     '<span class="material-symbols-rounded" aria-hidden="true" '
-    'style="font-size:26px;line-height:1;color:#6B7688">search_check</span>'
+    f'style="font-size:26px;line-height:1;color:{TOKENS["text-tertiary"]}">search_check</span>'
 )
 
 # Streamlit 1.60's HTML sanitiser strips inline SVG; reuse its loaded icon font.
 ICON_QUEUE = (
     '<span class="material-symbols-rounded" aria-hidden="true" '
-    'style="font-size:26px;line-height:1;color:#6B7688">view_list</span>'
+    f'style="font-size:26px;line-height:1;color:{TOKENS["text-tertiary"]}">view_list</span>'
 )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,45 @@ from src import ui
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APP = PROJECT_ROOT / "streamlit_app.py"
+SURFACES = ("bg-canvas", "bg-inset", "bg-surface", "bg-elevated")
+# Plain text, callouts (10%), SHAP tags (14%), corrected-class pills (15%), pills (16%).
+TINTS = (0.0, 0.10, 0.14, 0.15, 0.16)
+TEXT_COLOURS = sorted(
+    {
+        *(
+            value
+            for name, value in ui.TOKENS.items()
+            if name.startswith(("text-", "accent", "status-"))
+        ),
+        *ui.FAMILY_COLORS.values(),
+        *ui.DISPOSITION_COLORS.values(),
+    }
+)
+
+
+def _rgb(hex_color: str) -> tuple[float, float, float]:
+    value = hex_color.lstrip("#")
+    return tuple(float(int(value[i : i + 2], 16)) for i in (0, 2, 4))
+
+
+def _over(colour, alpha: float, background) -> tuple[float, float, float]:
+    """Composite a translucent colour in sRGB, as the browser paints rgba()."""
+
+    return tuple(alpha * top + (1 - alpha) * under for top, under in zip(colour, background))
+
+
+def _contrast(first, second) -> float:
+    """WCAG 2.2 contrast ratio, unrounded."""
+
+    def luminance(rgb):
+        linear = [
+            v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+            for v in (channel / 255 for channel in rgb)
+        ]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    high, low = sorted((luminance(first), luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
 
 
 def _ui_attributes_used_by_app() -> set[str]:
@@ -113,8 +153,8 @@ def test_cohort_table_keeps_predicted_and_corrected_classes_distinct():
     assert '<th scope="col">PREDICTED</th>' in rendered
     assert '<th scope="col">CORRECTED</th>' in rendered
     assert "#7" in rendered and "event-7" in rendered
-    assert f'color:{ui.FAMILY_COLORS["probe"]}">probe' in rendered
-    assert f'color:{ui.FAMILY_COLORS["normal"]}">normal' in rendered
+    assert f'color:{ui.text_color(ui.FAMILY_COLORS["probe"])}">probe' in rendered
+    assert f'color:{ui.text_color(ui.FAMILY_COLORS["normal"])}">normal' in rendered
 
 
 def test_body_only_callout_does_not_leave_an_empty_heading():
@@ -142,9 +182,10 @@ def test_review_pill_styles_match_the_native_family_order():
 
     assert tuple(name for name in ui.FAMILY_COLORS if name != "unknown") == CORRECTABLE_CLASSES
     for index, family in enumerate(CORRECTABLE_CLASSES, start=1):
+        colour = ui.family_color(family)
         assert (
-            f"button:nth-child({index}) {{ --soc-family-color: {ui.family_color(family)}; }}"
-            in ui.CSS
+            f"button:nth-child({index}) {{ --soc-family-color: {colour}; "
+            f"--soc-family-text: {ui.text_color(colour)}; }}" in ui.CSS
         )
 
 
@@ -176,3 +217,63 @@ def test_shap_support_colour_tracks_rf_class_not_fused_alert_severity():
     assert ui.family_color("normal") in rendered
     assert "SUPPORTS" in rendered
     assert ui.TOKENS["status-alert"] not in rendered
+
+
+@pytest.mark.parametrize("token", ["text-primary", "text-secondary", "text-tertiary"])
+def test_text_tokens_meet_wcag_aa_on_every_surface(token):
+    """Body text needs 4.5:1 (PENDING_ITEMS C7: tertiary was 3.72:1 on elevated tiles)."""
+
+    for surface in SURFACES:
+        ratio = _contrast(_rgb(ui.TOKENS[token]), _rgb(ui.TOKENS[surface]))
+        assert ratio >= 4.5, (token, surface, ratio)
+
+
+@pytest.mark.parametrize("colour", TEXT_COLOURS)
+def test_text_in_a_palette_colour_meets_wcag_aa_on_its_own_tints(colour):
+    """Pills, tags and callout titles draw text in a colour over the same colour's tint."""
+
+    readable = _rgb(ui.text_color(colour))
+    for surface in SURFACES:
+        for alpha in TINTS:
+            background = _over(_rgb(colour), alpha, _rgb(ui.TOKENS[surface]))
+            ratio = _contrast(readable, background)
+            assert ratio >= 4.5, (colour, ui.text_color(colour), surface, alpha, ratio)
+
+
+def test_readable_text_keeps_the_hue_and_ignores_case():
+    assert ui.text_color(ui.TOKENS["status-alert"].lower()) == ui.text_color(
+        ui.TOKENS["status-alert"]
+    )
+    assert ui.text_color(ui.TOKENS["accent"]) == ui.TOKENS["accent-hover"]
+    # Colours that already pass are returned unchanged.
+    assert ui.text_color(ui.TOKENS["status-ok"]) == ui.TOKENS["status-ok"]
+    # Pills keep the base colour for the tint and the dot; only the text changes.
+    rendered = ui.pill("DOS", ui.FAMILY_COLORS["dos"])
+    assert f"background:{ui.FAMILY_COLORS['dos']}" in rendered
+    assert f"color:{ui.text_color(ui.FAMILY_COLORS['dos'])}" in rendered
+
+
+def test_native_control_boundaries_and_primary_labels_meet_wcag_aa():
+    config = tomllib.loads((PROJECT_ROOT / ".streamlit" / "config.toml").read_text("utf-8"))
+    theme, sidebar = config["theme"], config["theme"]["sidebar"]
+    border = ui.TOKENS["border-control"]
+    # Streamlit draws input and control boundaries with borderColor (WCAG 1.4.11: 3:1).
+    assert theme["borderColor"] == sidebar["borderColor"] == border
+    neighbours = {
+        theme["backgroundColor"],
+        theme["secondaryBackgroundColor"],
+        sidebar["backgroundColor"],
+        sidebar["secondaryBackgroundColor"],
+        *(ui.TOKENS[surface] for surface in SURFACES),
+    }
+    for neighbour in neighbours:
+        ratio = _contrast(_rgb(border), _rgb(neighbour))
+        assert ratio >= 3.0, (border, neighbour, ratio)
+
+    # Primary buttons: a canvas-coloured label on the accent, and on accent-hover while
+    # hovered or focused (src/ui.py CSS). The browser suite measures each state.
+    assert theme["primaryColor"] == sidebar["primaryColor"] == ui.TOKENS["accent"]
+    for fill in ("accent", "accent-hover"):
+        ratio = _contrast(_rgb(ui.TOKENS["bg-canvas"]), _rgb(ui.TOKENS[fill]))
+        assert ratio >= 4.5, (fill, ratio)
+    assert 'button[kind="primaryFormSubmit"]:not(:disabled)' in ui.CSS
