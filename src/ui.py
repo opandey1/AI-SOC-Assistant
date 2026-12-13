@@ -510,8 +510,9 @@ div[data-testid="stDataFrame"] {{ border-radius: 10px; }}
     background-color: var(--soc-accent); border-color: var(--soc-accent);
 }}
 /* A selected segmented option draws the accent on its own 10-20% tint: 3.96-4.21:1
-   measured. Accent-hover keeps at least 5.6:1 on those tints. Streamlit marks states
-   with React Aria data attributes; the group class outranks its hover and focus rule. */
+   measured. Accent-hover keeps 5.24:1 or more on those tints, lowest for the sidebar's
+   hovered option. Streamlit marks states with React Aria data attributes; the group
+   class outranks its hover and focus rule. */
 .stButtonGroup button[data-variant="segmented_control"][data-selected]:not([data-disabled]) {{
     color: var(--soc-accent-hover);
 }}
