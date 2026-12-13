@@ -139,13 +139,21 @@ included in its commits.
   components with variants (Button, Input, SegmentedItem and SegmentedControl,
   FilterChip, Callout, StatusBadge, ProgressTrack, KeyValueRow, EmptyState), but the
   screens still draw their own buttons, inputs, filters, callouts and badges. The
-  Foundations page also records three contrast findings for the owner (PENDING_ITEMS
-  C7). The app and the Figma file keep these colours separately, so each needs its own
-  change:
-  - text/tertiary `#6B7688` is 4.01:1 on the panel surface in both (4.5:1 needed);
-  - the primary button label is 3.32:1 in Figma (`#E8ECF3` on `#7C6CF6`) and 3.94:1
-    in the app (`#FFFFFF`), both below 4.5:1;
-  - the app's Source IP border, `#2E3746` on `#10141C`, is 1.54:1 (3:1 needed).
+  Foundations page also records three contrast findings (PENDING_ITEMS C7). The app and
+  the Figma file keep these colours separately. **The app now meets them** (C7 app
+  change, 13 December; measured in Chromium by `browser_tests/test_contrast.py`). The
+  Figma variables keep the old colours until the Figma pass mirrors the app:
+  - text/tertiary `#6B7688` → `#798496`: 4.01:1 → 4.88:1 on the panel surface and
+    3.72:1 → 4.51:1 on elevated tiles (4.5:1 needed);
+  - primary button label `#FFFFFF` → `#0A0D13` on `#7C6CF6`: 3.94:1 → 4.94:1. Hover
+    and keyboard focus use accent/hover `#9B8DF9` (7.01:1), because Streamlit's darker
+    hover fill would leave a dark label at about 2.5:1. Figma's label is still 3.32:1;
+  - input and control boundaries (`theme.borderColor`) `#2E3746`, and `#232A36` in the
+    sidebar, → `#606B80`: 1.54:1 and 1.18:1 → at least 3.18:1 (3:1 needed);
+  - text on tinted pills, tags, callout titles and selected options uses a lighter
+    foreground of the same hue, for example the DOS pill 4.22:1 → 4.89:1, the
+    stored-ticket pill 4.19:1 → 5.94:1, the ANOMALY pill 3.40:1 → 5.09:1 and the
+    NEUTRAL tag 3.48:1 → 5.09:1. Fills, borders, bars and dots keep the base colour.
 
 ## Next Work, In Order
 
@@ -246,8 +254,9 @@ included in its commits.
    block. Following Codex's note on PR #30, CI checks each tool install against the
    runtime lock and that tool's lock together, so a tool dependency that its lock omits
    fails instead of being installed unpinned.
-5. **Figma follow-ups:** decide the three contrast findings, then use the new
-   components on the screens and redraw items 2-5 and 7-26 where the app differs. The
+5. **Figma follow-ups:** the owner chose to fix C7 in the app first (13 December).
+   Once that change merges, the Figma pass mirrors the app's colours, uses the new
+   components on the screens and redraws items 2-5 and 7-26 where the app differs. The
    Starter plan allows 20 Figma calls a month; `FIGMA_DESIGN_BACKLOG.md` lists the node
    IDs.
 6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
