@@ -510,8 +510,9 @@ div[data-testid="stDataFrame"] {{ border-radius: 10px; }}
     background-color: var(--soc-accent); border-color: var(--soc-accent);
 }}
 /* A selected segmented option draws the accent on its own 10-20% tint: 3.96-4.21:1
-   measured. Accent-hover keeps at least 5.6:1 on those tints. Streamlit marks states
-   with React Aria data attributes; the group class outranks its hover and focus rule. */
+   measured. Accent-hover keeps 5.24:1 or more on those tints, lowest for the sidebar's
+   hovered option. Streamlit marks states with React Aria data attributes; the group
+   class outranks its hover and focus rule. */
 .stButtonGroup button[data-variant="segmented_control"][data-selected]:not([data-disabled]) {{
     color: var(--soc-accent-hover);
 }}
@@ -673,10 +674,16 @@ def verdict_card(
     isolation_score: float,
     isolation_threshold: float,
     alert_reason: str,
+    rf_class: str,
 ) -> str:
-    """Render the hero verdict card. Score bars mirror the fusion rule in src.train."""
+    """Render the hero verdict card. Score bars mirror the fusion rule in src.train.
 
-    tone = family_color(predicted_class)
+    `predicted_class` is the fused verdict shown in the chip. The Random Forest row shows
+    `rf_class`, the forest's own prediction: when only Isolation Forest raises the alert,
+    the verdict is "anomaly" while the forest still predicts a family, usually normal.
+    """
+
+    tone = family_color(rf_class)
     edge = TOKENS["status-alert"] if is_alert else TOKENS["status-ok"]
     state = (
         pill("REQUIRES ANALYST VALIDATION", TOKENS["status-alert"], dot=False)
@@ -690,7 +697,7 @@ def verdict_card(
             f"{rf_confidence:.1%}",
             rf_confidence,
             tone,
-            f"Predicted class: {predicted_class}",
+            f"Predicted class: {rf_class}",
         ),
         (
             "ISOLATION FOREST RISK",

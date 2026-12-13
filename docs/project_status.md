@@ -78,6 +78,13 @@ included in its commits.
   Since PR #23 (5 December) the store API and the CLI reject one without a class too,
   and every new review gets a provenance row. Live Figma parity is unverified.
 - **C5 - Persistence caption:** states that only generated alert tickets are stored.
+- **C8 - Isolation-only verdict:** when only Isolation Forest raises the alert, the
+  verdict card's Random Forest row names the forest's own class (usually normal) while
+  the chip keeps the fused "anomaly" verdict. It had printed "Predicted class: anomaly"
+  beside the forest's confidence in another class.
+- **C9 - Candidate heading:** the Model operations tiles are headed "SELECTED
+  CANDIDATE". They show the record chosen in Candidate selection, which can be older
+  than the latest; the heading said "LATEST CANDIDATE".
 - **D1 - JSON browser verification:** real normal/alert submissions, invalid input,
   rendered SHAP evidence and ticket download checked against an isolated database.
 - **D2 - Narrow viewports, sampled core paths:** all three workspaces have four-width
@@ -140,8 +147,9 @@ included in its commits.
   FilterChip, Callout, StatusBadge, ProgressTrack, KeyValueRow, EmptyState), but the
   screens still draw their own buttons, inputs, filters, callouts and badges. The
   Foundations page also records three contrast findings (PENDING_ITEMS C7). The app and
-  the Figma file keep these colours separately. **The app now meets them** (C7 app
-  change, 13 December; measured in Chromium by `browser_tests/test_contrast.py`). The
+  the Figma file keep these colours separately. **The app now meets them** (PR #33,
+  merged 13 December as `b33f701`; measured in Chromium by
+  `browser_tests/test_contrast.py`). The
   Figma variables keep the old colours until the Figma pass mirrors the app:
   - text/tertiary `#6B7688` → `#798496`: 4.01:1 → 4.88:1 on the panel surface and
     3.72:1 → 4.51:1 on elevated tiles (4.5:1 needed);
@@ -254,8 +262,9 @@ included in its commits.
    block. Following Codex's note on PR #30, CI checks each tool install against the
    runtime lock and that tool's lock together, so a tool dependency that its lock omits
    fails instead of being installed unpinned.
-5. **Figma follow-ups:** the owner chose to fix C7 in the app first (13 December).
-   Once that change merges, the Figma pass mirrors the app's colours, uses the new
+5. **Figma follow-ups:** the owner chose to fix C7 in the app first (13 December); it
+   merged in PR #33, and the C8 and C9 label fixes follow it, so the reference captures
+   show the corrected app. The Figma pass then mirrors the app's colours, uses the new
    components on the screens and redraws items 2-5 and 7-26 where the app differs. The
    Starter plan allows 20 Figma calls a month; `FIGMA_DESIGN_BACKLOG.md` lists the node
    IDs.

@@ -124,12 +124,33 @@ def test_verdict_card_reports_alert_and_clear_states():
         isolation_threshold=0.7,
         alert_reason="both",
     )
-    alert = ui.verdict_card(predicted_class="dos", is_alert=True, **common)
-    clear = ui.verdict_card(predicted_class="normal", is_alert=False, **common)
+    alert = ui.verdict_card(predicted_class="dos", rf_class="dos", is_alert=True, **common)
+    clear = ui.verdict_card(predicted_class="normal", rf_class="normal", is_alert=False, **common)
     assert "REQUIRES ANALYST VALIDATION" in alert
     assert "NO TICKET GENERATED" in clear
     assert ui.FAMILY_COLORS["dos"] in alert
     assert ui.FAMILY_COLORS["normal"] in clear
+
+
+def test_isolation_only_verdict_keeps_the_forest_class_in_its_row():
+    """C8: the fused verdict is "anomaly", but the forest row reports the forest's class."""
+
+    rendered = ui.verdict_card(
+        predicted_class="anomaly",
+        rf_class="normal",
+        is_alert=True,
+        fused_confidence=0.72,
+        rf_confidence=0.98,
+        isolation_risk=0.81,
+        isolation_score=-0.12,
+        isolation_threshold=0.7,
+        alert_reason="isolation_forest",
+    )
+    assert ui.family_chip("anomaly") in rendered  # the chip keeps the fused verdict
+    assert "Predicted class: normal" in rendered
+    assert "Predicted class: anomaly" not in rendered
+    normal = ui.text_color(ui.family_color("normal"))
+    assert f'class="soc-score-value" style="color:{normal}">98.0%' in rendered
 
 
 def test_evidence_rows_marks_direction_and_handles_empty():

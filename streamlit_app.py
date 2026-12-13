@@ -194,6 +194,7 @@ def show_analysis(analysis: ConnectionAnalysis, ticket_id: int | None) -> None:
             isolation_score=score.isolation_score,
             isolation_threshold=float(analysis.evidence.get("isolation_threshold", 0.7)),
             alert_reason=score.alert_reason,
+            rf_class=rf_class,
         )
     )
 
@@ -1268,7 +1269,7 @@ else:
                 f"{effective:.4f}; total {total:.2f} / {cap:.2f} budget."
             )
         delta = report["updated_macro_f1"] - report["baseline_macro_f1"]
-        st.html(ui.section_label("LATEST CANDIDATE"))
+        st.html(ui.section_label("SELECTED CANDIDATE"))
         if not candidate["accepted"]:
             st.warning("Rejected: " + ", ".join(candidate["reasons"]))
         st.html(
