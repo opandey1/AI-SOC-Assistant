@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 from playwright.sync_api import expect
 
+from browser_tests.contrast import BOUNDARY_MINIMUM, below_minimum, boundary_of, text_of
 from browser_tests.test_console import (
     analyze,
     disposition,
@@ -109,6 +110,9 @@ def test_real_candidate_promotion_and_rollback(console):
     ).to_be_visible()
     select(page, "Model")
     expect(page.locator(".st-key-retrain_model button")).to_be_enabled()
+    page.mouse.move(1, 1)
+    label = text_of(page.locator(".st-key-retrain_model button p"))
+    assert not below_minimum(label), f"Primary button label: {label}"
     page.locator(".st-key-retrain_model button").click()
     expect(page.get_by_text("Candidate saved; active model unchanged", exact=True)).to_be_visible(
         timeout=60_000
@@ -123,6 +127,12 @@ def test_real_candidate_promotion_and_rollback(console):
     promote = page.locator('.st-key-promote_candidate button:not([data-stale="true"] *)')
     rollback = page.locator('.st-key-rollback_model button:not([data-stale="true"] *)')
     expect(promote).to_be_disabled()
+    for name, control in (
+        ("Operator input", page.locator(".st-key-model_operator")),
+        ("Unchecked checkbox", page.get_by_test_id("stCheckbox").first),
+    ):
+        boundary = boundary_of(control)
+        assert boundary["ratio"] >= BOUNDARY_MINIMUM, f"{name} boundary: {boundary}"
     confirmation = page.get_by_role("checkbox", name="Confirm active-model change", exact=True)
     confirmation.focus()
     page.keyboard.press("Space")

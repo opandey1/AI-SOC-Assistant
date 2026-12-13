@@ -504,3 +504,61 @@ Verification, Windows, Python 3.12.14 and Playwright's Chromium:
   console's server did not start; see server.log".
 - On the unmodified app, the full suite passed (27 cases in 6 min 17 s, 24 clean
   console reports).
+
+## Rendered Contrast - 13 December 2026
+
+PENDING_ITEMS C7 found colours below WCAG AA in the app: tertiary text, the primary
+button label, input borders and text on tinted pills and tags. The suite now measures
+the colours Chromium renders, so a later theme or CSS change cannot silently undo the
+fix. This checks colours only; it is not an accessibility certification.
+
+- **Method** (`browser_tests/contrast.py`). Read each element's computed colours,
+  composite every translucent background up to the first opaque ancestor in sRGB, and
+  compare the WCAG 2.2 ratio unrounded: 4.5:1 for text, 3:1 for large text and for
+  input or control boundaries. A boundary is compared with the colours on both sides.
+  Streamlit 1.68 draws a widget's boundary on an inner element, such as
+  `stTextInputRootElement`, so the first bordered element in the widget is measured.
+- **New case** `test_contrast.py`, at 1440 px only, because the colours do not depend
+  on width:
+  - every text run in the app's own markup: empty Triage, after a DoS alert, the
+    review detail and Model operations;
+  - native text: an input error, the primary button at rest, hovered, pressed and with
+    keyboard focus, selected segmented options at rest and hovered, and the
+    corrected-class pills at rest, hovered, selected, and selected while hovered;
+  - boundaries: sidebar and Triage inputs, the JSON editor, the review inputs, an
+    unselected segment, the download button and a radio circle.
+  - `contrast.json` in the case's output folder lists every measurement.
+- **Candidate workflow**, all four widths: the enabled Retrain label, and the Operator
+  input and unchecked checkbox boundaries.
+- **Found by measuring**, not listed in C7, and fixed:
+  - a selected segmented option drew the accent on its own tint, 3.96-4.21:1;
+  - a selected corrected-class pill turned to accent text on hover, 3.96:1, because
+    Streamlit's hover rule outranked the app's family colours.
+
+| Element, measured in Chromium | Before | After |
+|---|---|---|
+| Tertiary text on the panel | 4.01:1 | 4.88:1 |
+| DOS and REQUIRES ANALYST VALIDATION pills | 4.22:1 | 4.89:1 |
+| STORED AS TICKET pill | 4.19:1 | 5.94:1 |
+| SUPPORTS tags (DoS) | 4.32:1 | 5.01:1 |
+| Primary button label: rest, hover and focus, pressed | 3.94, 7.82, 3.94:1 | 4.94, 7.01, 4.94:1 |
+| Selected segment in the sidebar: rest, hovered | 4.21, n/m | 5.98, 5.24:1 |
+| Selected segment in Triage while hovered | 3.96:1 | 5.63:1 |
+| Sidebar input and selectbox boundaries | 1.18:1 | 3.18:1 |
+| Triage input, number and JSON editor boundaries | 1.54:1 | 3.44:1 |
+| Unselected segment and download button boundaries | 1.62, 1.56:1 | 3.62, 3.49:1 |
+
+n/m: not measured before the change.
+
+Verification, Windows, Python 3.12.14, Playwright 1.63.0 with its Chromium:
+
+- The full suite passed on the changed app: **28 cases** (27 plus the contrast case),
+  0 failures, in 12 min 26 s while the unit suite ran alongside.
+- After their last edit, the contrast case and the four candidate workflows passed
+  again on their own (5 cases, 4 min 19 s). The contrast case measured 156 text runs
+  in the app's markup; the lowest was 4.51:1, tertiary text on an elevated protocol
+  card.
+- The unit suite passed with 88.38% coverage (935 cases collected).
+- Before the change, the same measurements failed as the table shows. The new unit
+  tests in `tests/test_ui.py` fail on the old palette: tertiary text, each of the five
+  colours without a readable foreground, and the old border.
