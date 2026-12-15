@@ -85,6 +85,12 @@ included in its commits.
 - **C9 - Candidate heading:** the Model operations tiles are headed "SELECTED
   CANDIDATE". They show the record chosen in Candidate selection, which can be older
   than the latest; the heading said "LATEST CANDIDATE".
+- **C10 - Disposition cards:** each review disposition card again contains its description,
+  and the three cards share the group's width. Streamlit 1.64+ renders an option's
+  description beside its label in a per-option wrapper, so the card, with its hover,
+  selected and focus states, is now drawn on the wrapper rather than the label. Found in
+  the Figma reference pack; the browser suite checks the geometry at four widths. The
+  description itself does not select the option; the title and the radio do.
 - **D1 - JSON browser verification:** real normal/alert submissions, invalid input,
   rendered SHAP evidence and ticket download checked against an isolated database.
 - **D2 - Narrow viewports, sampled core paths:** all three workspaces have four-width
