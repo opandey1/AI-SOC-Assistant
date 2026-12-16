@@ -467,6 +467,35 @@ def test_each_triage_input_mode_renders(app_workspace, input_mode):
     _assert_clean(app, f"{input_mode} input mode")
 
 
+@pytest.mark.parametrize(
+    "method, failure",
+    [
+        ("state", ValueError),
+        ("state", sqlite3.DatabaseError),
+        ("active_path", OSError),
+        ("active_path", KeyError),
+    ],
+)
+def test_unverifiable_model_registry_stops_before_the_sidebar(
+    app_workspace, isolated_review_store, monkeypatch, method, failure
+):
+    """A registry that cannot be read stops the console with a generic message."""
+
+    from src.model_registry import ModelRegistry
+
+    def unreadable(self):
+        raise failure("registry-detail-do-not-display")
+
+    monkeypatch.setattr(ModelRegistry, method, unreadable)
+    app = _run()
+    _assert_clean(app, "unverifiable registry")
+    assert [error.value for error in app.error] == [
+        "The active model registry could not be verified. Inspect local model storage."
+    ]
+    assert not app.sidebar.selectbox and not app.sidebar.text_input
+    assert "registry-detail-do-not-display" not in _html(app)
+
+
 def test_missing_dataset_is_reported_and_halts(tmp_path, monkeypatch):
     """The only path that renders nothing else. Runs everywhere - no dataset needed."""
 
@@ -803,6 +832,20 @@ def test_review_blank_analyst_is_rejected_without_losing_notes(app_workspace, re
     _assert_clean(app, "invalid analyst")
     assert "Enter an analyst name" in app.error[0].value
     assert app.text_area[0].value == "Keep this draft"
+    review_tickets.record_review.assert_not_called()
+
+
+def test_submission_without_a_disposition_is_refused_without_a_write(app_workspace, review_tickets):
+    """Record review stays disabled until a disposition is chosen. A stale submission
+    that arrives without one must still be refused, not saved."""
+
+    app = _select_ticket(_review_app())
+    assert app.radio[0].value is None
+    review_key = app.radio[0].key.removesuffix("_disposition")
+    app.session_state["pending_review"] = (app.session_state["triage_database"], 7, review_key)
+    _select_ticket(app)
+    _assert_clean(app, "submission without a disposition")
+    assert "Choose a disposition before recording a review." in app.error[0].value
     review_tickets.record_review.assert_not_called()
 
 
@@ -1323,6 +1366,28 @@ def test_missing_cohort_record_is_flagged_and_not_promotable(candidate_view):
     app.text_input(key="model_operator").set_value("alice").run()
     app.checkbox[0].check().run()
     assert app.button(key="promote_candidate").disabled
+
+
+@pytest.mark.parametrize("failure", [ValueError, OSError, KeyError])
+def test_candidate_integrity_failure_stops_before_selection_controls(
+    candidate_view, monkeypatch, failure
+):
+    """A candidate bundle that fails its integrity check offers no promote or rollback."""
+
+    from src.model_registry import ModelRegistry
+
+    def tampered(self, _id):
+        raise failure("bundle-detail-do-not-display")
+
+    monkeypatch.setattr(ModelRegistry, "report", tampered)
+    app = _candidate_app()
+    errors = [error.value for error in app.error]
+    assert "Candidate bundle integrity check failed. No model selection was changed." in errors
+    assert not any("bundle-detail-do-not-display" in error for error in errors)
+    assert not any(button.key in {"promote_candidate", "rollback_model"} for button in app.button)
+    assert "SELECTED CANDIDATE" not in _html(app)
+    candidate_view.promotion.assert_not_called()
+    candidate_view.rollback.assert_not_called()
 
 
 def test_version_one_candidate_report_still_renders_with_policy_warning(candidate_view):
