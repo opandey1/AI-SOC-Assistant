@@ -210,6 +210,21 @@ def test_review_pill_styles_match_the_native_family_order():
         )
 
 
+def test_disposition_card_is_drawn_on_the_option_wrapper():
+    """C10: Streamlit 1.64+ renders each option's description beside its label, inside a
+    per-option wrapper, so the card and its states belong to the wrapper. The browser
+    suite checks the geometry."""
+
+    card = (
+        '.st-key-review_disposition [role="radiogroup"] '
+        '> div:has(> label[data-testid="stRadioOption"])'
+    )
+    assert card + " {" in ui.CSS
+    assert card + ":hover {" in ui.CSS
+    assert 'label[data-testid="stRadioOption"] input:checked) {' in ui.CSS
+    assert 'label[data-testid="stRadioOption"] input:focus-visible) {' in ui.CSS
+
+
 def test_review_empty_state_uses_the_existing_icon_font_not_sanitised_svg():
     rendered = ui.empty_state(ui.ICON_QUEUE, "No ticket selected", "No draft")
     assert 'class="material-symbols-rounded"' in rendered

@@ -367,20 +367,24 @@ code, pre, kbd, samp {{ font-family: var(--soc-mono) !important; }}
 .st-key-review_detail .soc-kv {{ background: transparent; border: 0; padding: 0; }}
 .st-key-review_workspace .soc-empty {{ min-height: 200px; box-sizing: border-box; }}
 .st-key-review_disposition [role="radiogroup"] {{ gap: 8px; width: 100%; }}
-.st-key-review_disposition label[data-testid="stRadioOption"] {{
-    width: 100%; margin: 0; box-sizing: border-box; padding: 12px;
+/* Streamlit 1.64+ renders an option's description (stRadioCaption) beside its label, inside a
+   per-option wrapper, so the wrapper is the card: full width, with the description inside. */
+.st-key-review_disposition [role="radiogroup"] > div:has(> label[data-testid="stRadioOption"]) {{
+    width: 100%; box-sizing: border-box; padding: 12px; gap: 4px;
     border: 1px solid var(--soc-border-default); border-radius: 8px;
     background: var(--soc-bg-surface); min-height: 74px;
 }}
-.st-key-review_disposition label[data-testid="stRadioOption"]:hover {{
+.st-key-review_disposition [role="radiogroup"] > div:has(> label[data-testid="stRadioOption"]):hover {{
     border-color: var(--soc-border-strong);
 }}
-.st-key-review_disposition label[data-testid="stRadioOption"]:has(input:checked) {{
+.st-key-review_disposition [role="radiogroup"] > div:has(> label[data-testid="stRadioOption"] input:checked) {{
     border-color: var(--soc-accent); background: var(--soc-bg-elevated);
 }}
-.st-key-review_disposition label[data-testid="stRadioOption"]:has(input:focus-visible) {{
+.st-key-review_disposition
+[role="radiogroup"] > div:has(> label[data-testid="stRadioOption"] input:focus-visible) {{
     outline: 2px solid var(--soc-accent-hover); outline-offset: 2px;
 }}
+.st-key-review_disposition label[data-testid="stRadioOption"] {{ width: 100%; margin: 0; }}
 .st-key-review_detail [data-testid="stForm"] {{
     padding: 0; border: 0; background: transparent;
 }}

@@ -107,6 +107,28 @@ def layout(console, name):
     console.screenshot(name)
 
 
+def disposition_cards(page):
+    """Each description sits inside its option's card, and every card spans the group (C10)."""
+
+    geometry = page.locator(".st-key-review_disposition").evaluate("""root => {
+            const box = el => el.getBoundingClientRect().toJSON();
+            const group = root.querySelector('[role=radiogroup]');
+            return {group: box(group), cards: [...group.children].map(card => ({
+                card: box(card),
+                label: box(card.querySelector('[data-testid=stRadioOption]')),
+                caption: box(card.querySelector('[data-testid=stRadioCaption]')),
+            }))};
+        }""")
+    assert len(geometry["cards"]) == 3
+    for item in geometry["cards"]:
+        card = item["card"]
+        assert abs(card["width"] - geometry["group"]["width"]) <= 1, geometry
+        for part in ("label", "caption"):
+            inner = item[part]
+            assert card["left"] - 0.5 <= inner["left"] and inner["right"] <= card["right"] + 0.5
+            assert card["top"] - 0.5 <= inner["top"] and inner["bottom"] <= card["bottom"] + 0.5
+
+
 def select_ticket(page, index=0, *, ticket=None):
     # Streamlit's pinned canvas grid has a 35 px row pitch and a header above it.
     page.locator('[data-testid="stDataFrame"] .dvn-scroller').click(
@@ -235,6 +257,7 @@ def test_review_validation_save_and_model_cohort(console):
     pills = page.locator(".st-key-review_corrected_class")
     expect(save).to_be_disabled()
     expect(pills.get_by_role("radio", name="NORMAL", exact=True)).to_be_disabled()
+    disposition_cards(page)
     disposition(page, "False positive")
     expect(pills.get_by_role("radio", name="NORMAL", exact=True)).to_be_enabled()
     # No class is preselected, so a false positive cannot be saved as NORMAL by default.
