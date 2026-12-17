@@ -36,6 +36,7 @@ from unittest.mock import Mock
 import pytest
 import pandas as pd
 
+from streamlit.elements.lib.mutable_status_container import StatusContainer
 from streamlit.testing.v1 import AppTest
 
 from src import queue_health, ui
@@ -319,6 +320,35 @@ def test_triage_internal_failure_is_safe_and_retryable(triage_runtime, failure_s
     _submit_triage(app)
     assert not app.error
     assert app.status[0].state == "complete"
+
+
+@pytest.mark.parametrize(
+    "mode, working, complete",
+    [
+        ("Dataset row", "Analyzing connection", "Analysis complete"),
+        ("JSON record", "Analyzing connection", "Analysis complete"),
+        ("Live replay", "Replaying events", "Replay complete: 3 of 3 requested"),
+    ],
+)
+def test_triage_status_stays_open_and_names_each_step(
+    triage_runtime, monkeypatch, mode, working, complete
+):
+    """C11: Streamlit omits `expanded` from a label-only update, and the browser then draws
+    the box closed. The browser suite checks that it is really open during a replay."""
+
+    update, updates = StatusContainer.update, []
+
+    def recorded(self, **changes):
+        updates.append((changes.get("label"), changes.get("expanded")))
+        return update(self, **changes)
+
+    monkeypatch.setattr(StatusContainer, "update", recorded)
+    app = _run()
+    app.segmented_control(key="triage_input").set_value(mode).run()
+    if mode == "Live replay":
+        app.number_input(key="triage_replay_delay").set_value(0.0)
+    _submit_triage(app)
+    assert updates == [("Loading detection runtime", True), (working, True), (complete, False)]
 
 
 def test_triage_validation_error_is_not_an_app_exception(triage_runtime):

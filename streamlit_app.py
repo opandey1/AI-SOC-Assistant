@@ -634,11 +634,21 @@ if view == "Triage":
                             record=load_raw_test_row(str(dataset_paths.test), row_index),
                         )
                     stage = "runtime"
-                    status.update(label="Loading detection runtime")
+                    # Streamlit leaves `expanded` out of a label-only update, and the browser
+                    # then draws the box closed, hiding the replay's progress (C11).
+                    status.update(label="Loading detection runtime", expanded=True)
                     runtime = get_runtime(
                         str(dataset_paths.train), str(dataset_paths.test), active_model_path
                     )
                     status.write(f"Active model: {runtime.model_version}")
+                    status.update(
+                        label=(
+                            "Replaying events"
+                            if input_mode == "Live replay"
+                            else "Analyzing connection"
+                        ),
+                        expanded=True,
+                    )
                     events = (
                         replay_events(
                             runtime.dataset.test,
