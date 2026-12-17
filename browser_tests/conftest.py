@@ -14,6 +14,7 @@ from playwright.sync_api import Page, expect
 from browser_tests.support import (
     APP_EXCEPTION,
     AppWorkspace,
+    log_steps,
     prepare_workspace,
     start_server,
     stop_if_app_raised,
@@ -48,6 +49,8 @@ def app_server(tmp_path, case_artifacts, request):
         tmp_path / "application",
         all_families=request.node.get_closest_marker("candidate_evaluation") is not None,
     )
+    if request.node.get_closest_marker("step_log"):
+        log_steps(workspace)
     write_manifest(workspace, case_artifacts / "fixture.json")
     try:
         process, url = start_server(workspace, case_artifacts / "server.log")

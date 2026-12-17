@@ -88,11 +88,23 @@ def prepare_workspace(
     return AppWorkspace(destination, owner, records)
 
 
+def log_steps(workspace: AppWorkspace) -> None:
+    """Have the console log its steps, for steps_taken. Call before start_server."""
+    shutil.copy2(ROOT / "browser_tests/step_log.py", workspace.root / "sitecustomize.py")
+
+
+def steps_taken(workspace: AppWorkspace, step: str) -> int:
+    """How often the console has started a "run", or begun "saving" a review."""
+    log = workspace.root / "steps.log"
+    return log.read_text(encoding="utf-8").splitlines().count(step) if log.exists() else 0
+
+
 def child_environment(workspace: AppWorkspace) -> dict[str, str]:
+    # COV: a test run that measures coverage must not count this copy of the app as well.
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.upper().startswith(("SOC_", "STREAMLIT_"))
+        if not key.upper().startswith(("SOC_", "STREAMLIT_", "COV"))
         and key.upper() not in {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ABUSEIPDB_API_KEY"}
     }
     env.update(
