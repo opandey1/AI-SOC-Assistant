@@ -1150,6 +1150,45 @@ def test_a_stop_says_what_became_of_a_review_sent_meanwhile(
     isolated_review_store.record_review.assert_not_called()
 
 
+def test_a_deleted_ticket_closes_its_form_and_says_so(app_workspace, monkeypatch):
+    """The real store, unlike the mock above, stops listing a ticket that was deleted."""
+
+    store = FeedbackStore(app_workspace / "reviews.db")
+    for number in (1, 2):
+        store.log_analysis(
+            SimpleNamespace(
+                source_ip="192.0.2.7",
+                predicted_class="dos",
+                score=SimpleNamespace(
+                    rf_confidence=0.9,
+                    fused_confidence=0.8,
+                    fused_anomaly=True,
+                    alert_reason="both",
+                ),
+                raw_record={},
+                evidence={"predicted_class": "dos"},
+                ticket="Test-only incident ticket",
+                model_version="test-model",
+            ),
+            event_id=f"event-{number}",
+            source="test-only",
+        )
+    monkeypatch.setattr("src.feedback.FeedbackStore", lambda _path: store)
+    app = _drafted_review()
+    assert "Ticket #2" in _html(app)
+    table = app.dataframe[0].key
+    with closing(sqlite3.connect(store.path)) as connection:
+        connection.execute("DELETE FROM tickets WHERE id = 2")
+        connection.commit()
+    app.session_state[table] = {"selection": {"rows": [0], "columns": [], "cells": []}}
+    app.button[-1].click().run()
+    _assert_clean(app, "review of a deleted ticket")
+    assert app.error[0].value.startswith("Review not saved. The selected ticket no longer exists.")
+    assert app.dataframe[0].key != table and not app.radio
+    assert "No ticket selected" in _html(app)
+    assert store.summary() == dict(total=1, reviewed=0, unreviewed=1, false_positives=0)
+
+
 def test_model_controls_are_disabled_without_a_reviewed_cohort(
     app_workspace, isolated_review_store
 ):
