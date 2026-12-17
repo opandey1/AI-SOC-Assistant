@@ -34,6 +34,7 @@ from src.model_store import MODEL_ARTIFACT_FORMAT, load_model_artifact, runtime_
 from src.model_registry import ModelRegistry
 from src.queue_health import format_duration, read_queue_health
 from src.retrain import MINIMUM_FEEDBACK_EXAMPLES
+from src.review_submission import ReviewSubmission
 from src.feedback_policy import (
     FEEDBACK_GOVERNANCE_VERSION,
     FeedbackPolicy,
@@ -371,29 +372,67 @@ def resolve_database_path(value: str) -> Path:
         raise OSError("the review database path loops through symbolic links") from exc
 
 
-def remember_review_target(database: str, ticket_id: int, review_key: str) -> None:
-    # The submit callback runs before the queue refresh can clear the row selection.
-    st.session_state.pending_review = (database, ticket_id, review_key)
+def remember_review(database: str, ticket_id: int, review_key: str) -> None:
+    # The submit callback runs before the queue refresh can clear the row selection. It
+    # copies the draft, so another run can still save it if Streamlit abandons this one.
+    review = ReviewSubmission(
+        database,
+        ticket_id,
+        **{
+            name: st.session_state.get(f"{review_key}_{name}")
+            for name in ("disposition", "corrected_class", "analyst", "notes")
+        },
+    )
+    if not review.repeats(st.session_state.get("submitted_review")):
+        st.session_state.submitted_review = review
 
 
-def save_review(store: FeedbackStore, ticket_id: int, review_key: str) -> str | None:
-    disposition = st.session_state.get(f"{review_key}_disposition")
-    corrected_class = st.session_state.get(f"{review_key}_corrected_class")
-    analyst = st.session_state.get(f"{review_key}_analyst") or ""
-    notes = st.session_state.get(f"{review_key}_notes")
-    if disposition not in REVIEW_DISPOSITIONS:
+def unreported_review() -> ReviewSubmission | None:
+    """The submitted review whose result the analyst has not seen yet."""
+    review = st.session_state.get("submitted_review")
+    return None if review is None or review.shown else review
+
+
+def finish_review() -> None:
+    """Call when this run has drawn everything. Only then has the analyst seen the result:
+    if a newer run replaces this one first, the browser may drop what it had just drawn.
+    """
+    review = unreported_review()  # any session-state access stops a run that was replaced
+    if review is not None:
+        review.shown = True
+
+
+def stop_run() -> None:
+    finish_review()
+    st.stop()
+
+
+def stop_console(message: str) -> None:
+    """Say why the console cannot go on, and that a review sent meanwhile was not saved."""
+    review = unreported_review()
+    unsaved = review is not None and review.settle(lambda: message) is not None
+    st.error(("Review not saved. " if unsaved else "") + message, icon=":material/error:")
+    if review is not None and not unsaved:  # an earlier run had already stored it
+        st.toast("Review saved", icon=":material/check_circle:")
+    stop_run()
+
+
+def save_review(store: FeedbackStore, review: ReviewSubmission) -> str | None:
+    """Store the review, or say why not. No Streamlit calls: see ReviewSubmission.settle."""
+    if review.disposition not in REVIEW_DISPOSITIONS:
         return "Choose a disposition before recording a review."
-    if disposition == "false_positive" and corrected_class not in CORRECTABLE_CLASSES:
+    false_positive = review.disposition == "false_positive"
+    if false_positive and review.corrected_class not in CORRECTABLE_CLASSES:
         return "Choose a corrected class for the false-positive review."
-    if not analyst.strip():
+    if not (review.analyst or "").strip():
         return "Enter an analyst name before recording a review."
     try:
         store.record_review(
-            ticket_id,
-            disposition=disposition,
-            corrected_class=corrected_class if disposition == "false_positive" else None,
-            analyst_notes=notes,
-            reviewed_by=analyst,
+            review.ticket_id,
+            disposition=review.disposition,
+            corrected_class=review.corrected_class if false_positive else None,
+            analyst_notes=review.notes,
+            reviewed_by=review.analyst,
         )
     except KeyError:
         return "Review not saved. The selected ticket no longer exists. Refresh the queue and try again."
@@ -416,24 +455,17 @@ for key, default_value in {
     if key not in st.session_state:
         st.session_state[key] = default_value
 
-pending_review = st.session_state.pop("pending_review", None)
-
 try:
     dataset_paths = resolve_dataset_paths(search_roots=[PROJECT_ROOT, Path.cwd()])
 except FileNotFoundError as exc:
-    st.error(str(exc), icon=":material/error:")
-    st.stop()
+    stop_console(str(exc))
 
 registry = ModelRegistry(REGISTRY_ROOT, legacy_model=DEFAULT_MODEL)
 try:
     registry_state = registry.state()
     selected_artifact = registry.active_path()
 except (ValueError, OSError, KeyError, sqlite3.Error):
-    st.error(
-        "The active model registry could not be verified. Inspect local model storage.",
-        icon=":material/error:",
-    )
-    st.stop()
+    stop_console("The active model registry could not be verified. Inspect local model storage.")
 
 with st.sidebar:
     st.html(ui.section_label("SESSION"))
@@ -472,13 +504,10 @@ except (OSError, ValueError, sqlite3.Error) as exc:
     # A folder, a file that is not SQLite, or a place this user cannot write. Stop
     # below the sidebar, which stays usable so the path can be corrected.
     LOGGER.warning("review_database_unusable type=%s", type(exc).__name__)
-    st.error(
-        ("Review not saved. " if pending_review is not None else "")
-        + "The review database could not be opened. Under **Review database** in the "
-        "sidebar, enter a SQLite file, or a new file in a folder you can write to.",
-        icon=":material/error:",
+    stop_console(
+        "The review database could not be opened. Under **Review database** in the "
+        "sidebar, enter a SQLite file, or a new file in a folder you can write to."
     )
-    st.stop()
 if st.session_state.get("triage_database") != result_database:
     reset_triage_result()
     st.session_state.triage_database = result_database
@@ -499,19 +528,20 @@ view = st.segmented_control(
     width="stretch",
 )
 
-review_error = None
-if pending_review is not None:
-    review_database, ticket_id, review_key = pending_review
-    if view != "Review queue" or review_database != result_database:
-        review_error = (
-            "Review not saved. The review workspace or database changed. "
+review, review_error = unreported_review(), None
+if review is not None:
+    in_place = view == "Review queue" and review.database == result_database
+    review_error = review.settle(
+        lambda: (
+            save_review(store, review)
+            if in_place
+            else "Review not saved. The review workspace or database changed. "
             "Reselect the ticket and try again."
         )
-    else:
-        review_error = save_review(store, ticket_id, review_key)
-        if review_error is None:
-            st.toast("Review saved", icon=":material/check_circle:")
-    if review_error and view != "Review queue":
+    )
+    if review_error is None:
+        st.toast("Review saved", icon=":material/check_circle:")
+    elif view != "Review queue":
         st.error(review_error)
 
 if view == "Triage":
@@ -530,7 +560,7 @@ if view == "Triage":
         test_rows = count_rows(str(dataset_paths.test))
         if not test_rows:
             st.error("The test dataset contains no connection rows.", icon=":material/error:")
-            st.stop()
+            stop_run()
         source_ip = "192.0.2.47"
         row_index, replay_count, replay_delay, raw_json = 0, min(5, test_rows), 0.5, ""
         if input_mode == "Live replay":
@@ -935,7 +965,7 @@ elif view == "Review queue":
                         icon=":material/save:",
                         disabled=disposition is None,
                         key=f"{review_key}_submit",
-                        on_click=remember_review_target,
+                        on_click=remember_review,
                         args=(result_database, selected.id, review_key),
                         width="stretch",
                     )
@@ -1170,7 +1200,7 @@ else:
                 st.session_state.last_retrain_report = registry.report(candidate_id)
             except (ValueError, OSError, KeyError):
                 st.error("Candidate bundle integrity check failed. No model selection was changed.")
-                st.stop()
+                stop_run()
             candidate_governance = st.session_state.last_retrain_report.get("feedback_governance")
             if not isinstance(candidate_governance, dict):
                 candidate_governance = {}
@@ -1320,3 +1350,5 @@ else:
             mime="application/json",
             icon=":material/download:",
         )
+
+finish_review()
