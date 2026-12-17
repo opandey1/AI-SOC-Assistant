@@ -91,6 +91,22 @@ included in its commits.
   selected and focus states, is now drawn on the wrapper rather than the label. Found in
   the Figma reference pack; the browser suite checks the geometry at four widths. The
   description itself does not select the option; the title and the radio do.
+- **C11 - Triage status box:** the box stays open while an analysis or a replay runs, so
+  the active model, the replay's progress bar and its per-event lines can be seen.
+  Streamlit leaves `expanded` out of a label-only update, and the browser then drew the box
+  closed. Once the runtime has loaded, the label now says "Analyzing connection" or
+  "Replaying events" instead of "Loading detection runtime".
+- **C12 - Submitted reviews:** a review is stored at most once, and the analyst is told
+  what became of it. Streamlit stops a run when another change arrives, and a review that
+  the stopped run had taken was lost, or stored without a confirmation. The submission now
+  outlives its run (`src/review_submission.py`), and a later run waits for a save that is
+  still being written. A double-click stored two reviews under the All filter; it now
+  stores one. A review sent as the console stops, for its dataset, registry or database,
+  is reported as not saved. See
+  [browser_testing.md](browser_testing.md#a-busy-console---17-december-2026).
+- **C13 - Missing dataset:** the console's message no longer mentions `--train` and
+  `--test`, which only the command-line tools have. `src/ingest.py` is unchanged, because
+  its hash is part of the E3 recipe.
 - **D1 - JSON browser verification:** real normal/alert submissions, invalid input,
   rendered SHAP evidence and ticket download checked against an isolated database.
 - **D2 - Narrow viewports, sampled core paths:** all three workspaces have four-width

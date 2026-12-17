@@ -562,3 +562,64 @@ Verification, Windows, Python 3.12.14, Playwright 1.63.0 with its Chromium:
 - Before the change, the same measurements failed as the table shows. The new unit
   tests in `tests/test_ui.py` fail on the old palette: tertiary text, each of the five
   colours without a readable foreground, and the old border.
+
+## A Busy Console - 17 December 2026
+
+Holding the app in its running states, for the Figma reference captures, showed two faults
+that no earlier test could see, because each test waited for the app to finish.
+
+- **C11, the status box.** Triage opened its status box with `expanded=True` and then
+  changed only its label. Streamlit 1.68 leaves `expanded` out of such an update, and the
+  browser drew the box closed, so a replay's progress bar was never visible while it ran.
+- **C12, a submitted review.** Streamlit answers a change during a run by stopping that run
+  at its next Streamlit call and starting another. The console took a submitted review out
+  of session state at the top of the run, so a stopped run lost it, or stored it without
+  saying so. `src/review_submission.py` now keeps the submission until a run that showed
+  its result has finished. The first run to reach it saves it, and a later one waits for
+  that save and reports the same result.
+
+**New module** `test_busy_console.py`: three cases at 1440 px, because neither fault depends
+on width. Another connection holds a database until both changes have arrived, so the
+cases do not depend on the machine's speed.
+
+1. The status box is open, with its contents, during an analysis and during a replay.
+2. A review sent just before another change is saved once and confirmed, refused with a
+   message if the analyst has left the queue, or confirmed on the next workspace if it was
+   already being written.
+3. A double-click on **Record review** stores one review. Under the All filter the ticket
+   stays listed after the save, and the second click stored a second row.
+
+**Measured in Chromium**, pressing Record review and then choosing Triage after a set gap:
+
+| Gap | Before: told the result | After: told the result |
+|---|---|---|
+| 0 ms | 8 of 8 | 10 of 10 |
+| 2 ms | 2 of 8 | 10 of 10 |
+| 5 ms | 1 of 8 | 10 of 10 |
+| 10 ms | 0 of 8 | 10 of 10 |
+| 20 ms | 0 of 8 | 10 of 10 |
+| 30, 50 and 60 ms | not measured | 30 of 30 |
+| 40 ms | 8 of 8 | 10 of 10 |
+| 80 ms | 8 of 8 | 10 of 10 |
+
+"Told" means that "Review saved" appeared for a stored review, or "Review not saved" for one
+that was not. Choosing another filter instead of another workspace: 30 of 30 after. The
+exact gap at which a save is lost varies from run to run. On 16 December the same test on
+the old app also left out the confirmation at 40-80 ms (10 of 12).
+
+A first version of the fix counted a result as shown once it had been sent, and missed 1 of
+88: a newer run had replaced that one before the browser drew the message. The result now
+counts only when the run that showed it has finished.
+
+**Limit.** If the next change reaches the server before Streamlit has started on the press
+itself, Streamlit drops the press, and the app never learns of it. That did not happen in
+these runs.
+
+Verification, Windows, Python 3.12.14, Playwright 1.63.0 with its Chromium:
+
+- The full suite passed: **31 cases** (28 plus the three new ones), 0 failures, in 13 min
+  29 s. The machine was about half as fast as on 16 December: two unrelated cases took 33.1 s
+  on the old app and 34.7 s on the new one, run in turn twice each.
+- The three new cases fail on the old app. The two that send a review passed 12 times in a
+  row on the new one.
+- The unit suite passed with 88.73% coverage (978 cases collected).
