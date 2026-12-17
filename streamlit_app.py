@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sqlite3
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -34,7 +35,7 @@ from src.model_store import MODEL_ARTIFACT_FORMAT, load_model_artifact, runtime_
 from src.model_registry import ModelRegistry
 from src.queue_health import format_duration, read_queue_health
 from src.retrain import MINIMUM_FEEDBACK_EXAMPLES
-from src.review_submission import ReviewSubmission
+from src.review_submission import NOT_SAVED, ReviewSubmission, settle_all
 from src.feedback_policy import (
     FEEDBACK_GOVERNANCE_VERSION,
     FeedbackPolicy,
@@ -372,6 +373,9 @@ def resolve_database_path(value: str) -> Path:
         raise OSError("the review database path loops through symbolic links") from exc
 
 
+answered_reviews: list[ReviewSubmission] = []  # by this run; see finish_reviews
+
+
 def remember_review(database: str, ticket_id: int, review_key: str) -> None:
     # The submit callback runs before the queue refresh can clear the row selection. It
     # copies the draft, so another run can still save it if Streamlit abandons this one.
@@ -383,37 +387,45 @@ def remember_review(database: str, ticket_id: int, review_key: str) -> None:
             for name in ("disposition", "corrected_class", "analyst", "notes")
         },
     )
-    if not review.repeats(st.session_state.get("submitted_review")):
-        st.session_state.submitted_review = review
+    sent = st.session_state.get("submitted_reviews", ())
+    if not review.repeats(sent[-1] if sent else None):
+        # The earlier ones stay until the analyst has seen what became of them.
+        st.session_state.submitted_reviews = (*(old for old in sent if not old.shown), review)
 
 
-def unreported_review() -> ReviewSubmission | None:
-    """The submitted review whose result the analyst has not seen yet."""
-    review = st.session_state.get("submitted_review")
-    return None if review is None or review.shown else review
+def answer_reviews(save: Callable[[ReviewSubmission], str | None]) -> str | None:
+    """Settle the reviews whose result the analyst has not seen. Confirm the stored ones
+    here, and return what to say about the others."""
+    waiting = [
+        review for review in st.session_state.get("submitted_reviews", ()) if not review.shown
+    ]
+    saved, unsaved = settle_all(waiting, save)
+    answered_reviews.extend(waiting)
+    if saved:
+        st.toast(saved, icon=":material/check_circle:")
+    return unsaved
 
 
-def finish_review() -> None:
-    """Call when this run has drawn everything. Only then has the analyst seen the result:
+def finish_reviews() -> None:
+    """Call when this run has drawn everything. Only then has the analyst seen its answers:
     if a newer run replaces this one first, the browser may drop what it had just drawn.
     """
-    review = unreported_review()  # any session-state access stops a run that was replaced
-    if review is not None:
+    st.session_state.get("submitted_reviews")  # any access stops a run that was replaced
+    for review in answered_reviews:  # not one sent since, which this run has not answered
         review.shown = True
 
 
 def stop_run() -> None:
-    finish_review()
+    finish_reviews()
     st.stop()
 
 
 def stop_console(message: str) -> None:
     """Say why the console cannot go on, and that a review sent meanwhile was not saved."""
-    review = unreported_review()
-    unsaved = review is not None and review.settle(lambda: message) is not None
-    st.error(("Review not saved. " if unsaved else "") + message, icon=":material/error:")
-    if review is not None and not unsaved:  # an earlier run had already stored it
-        st.toast("Review saved", icon=":material/check_circle:")
+    unsaved = answer_reviews(lambda _review: f"{NOT_SAVED} {message}")
+    if unsaved and message not in unsaved:  # refused earlier, for a reason of its own
+        unsaved = f"{unsaved}\n\n{message}"
+    st.error(unsaved or message, icon=":material/error:")
     stop_run()
 
 
@@ -530,21 +542,16 @@ view = st.segmented_control(
     width="stretch",
 )
 
-review, review_error = unreported_review(), None
-if review is not None:
-    in_place = view == "Review queue" and review.database == result_database
-    review_error = review.settle(
-        lambda: (
-            save_review(store, review)
-            if in_place
-            else "Review not saved. The review workspace or database changed. "
-            "Reselect the ticket and try again."
-        )
+review_error = answer_reviews(
+    lambda review: (
+        save_review(store, review)
+        if view == "Review queue" and review.database == result_database
+        else f"{NOT_SAVED} The review workspace or database changed. "
+        "Reselect the ticket and try again."
     )
-    if review_error is None:
-        st.toast("Review saved", icon=":material/check_circle:")
-    elif view != "Review queue":
-        st.error(review_error)
+)
+if review_error and view != "Review queue":
+    st.error(review_error)
 
 if view == "Triage":
     with st.container(key="triage_workspace", gap=18):
@@ -1353,4 +1360,4 @@ else:
             icon=":material/download:",
         )
 
-finish_review()
+finish_reviews()

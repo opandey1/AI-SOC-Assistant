@@ -609,7 +609,7 @@ def test_an_unusable_review_database_keeps_the_sidebar_usable(
     assert not app.header, "the workspaces need the store, so they must not render"
     assert app.sidebar.text_input[0].value  # the path can still be corrected
 
-    app.session_state["submitted_review"] = ReviewSubmission(str(app_workspace / "x.db"), 1)
+    app.session_state["submitted_reviews"] = (ReviewSubmission(str(app_workspace / "x.db"), 1),)
     app.run()
     assert app.error[0].value.startswith("Review not saved. The review database")
 
@@ -889,8 +889,8 @@ def test_submission_without_a_disposition_is_refused_without_a_write(app_workspa
 
     app = _select_ticket(_review_app())
     assert app.radio[0].value is None
-    app.session_state["submitted_review"] = ReviewSubmission(
-        app.session_state["triage_database"], 7, analyst="alice"
+    app.session_state["submitted_reviews"] = (
+        ReviewSubmission(app.session_state["triage_database"], 7, analyst="alice"),
     )
     _select_ticket(app)
     _assert_clean(app, "submission without a disposition")
@@ -1120,18 +1120,81 @@ def test_a_double_click_stores_one_review(app_workspace, review_tickets, monkeyp
     assert review_tickets.record_review.call_count == 2, "a later press is another review"
 
 
-@pytest.mark.parametrize("stored", [False, True])
+@pytest.mark.parametrize("second", ["complete", "incomplete"])
+@pytest.mark.parametrize("first", ["waiting", "stored"])
+def test_another_review_does_not_replace_one_that_is_still_unanswered(
+    app_workspace, review_tickets, first, second
+):
+    """It used to take the first one's place, so the first was lost, or stored unreported."""
+
+    app = _drafted_review(analyst="bob" if second == "complete" else " ")
+    earlier = ReviewSubmission(
+        app.session_state["triage_database"], 7, "needs_investigation", None, "alice", "First"
+    )
+    if first == "stored":
+        earlier.settle(lambda: None)  # the run that stored it was replaced before it could say so
+    app.session_state["submitted_reviews"] = (earlier,)
+    app.text_area[0].set_value("Second")
+    app.button[-1].click()
+    _select_ticket(app)
+    _assert_clean(app, "second review")
+    saved = [call.kwargs["analyst_notes"] for call in review_tickets.record_review.mock_calls]
+    expected = ["First"] * (first == "waiting") + ["Second"] * (second == "complete")
+    assert saved == expected, "each review once, in the order they were sent"
+    toasts, errors = [item.value for item in app.get("toast")], [e.value for e in app.error]
+    if second == "complete":
+        assert toasts == ["2 reviews saved"] and not errors
+    else:
+        assert toasts == ["1 of 2 reviews saved"]
+        assert errors == [
+            "1 of 2 reviews not saved. Enter an analyst name before recording a review."
+        ]
+        assert app.text_area[0].value == "Second", "the refused draft is still in the form"
+    app.run()
+    assert not app.get("toast") and not app.error, "the results are shown once"
+    assert review_tickets.record_review.call_count == len(expected)
+
+
+def test_a_run_answers_only_for_the_reviews_it_has_shown(
+    app_workspace, review_tickets, monkeypatch
+):
+    """The next press can arrive after a run has drawn its last element, but before it ends."""
+
+    app = _drafted_review()
+    late = ReviewSubmission(
+        app.session_state["triage_database"], 7, "confirmed_attack", None, "bob"
+    )
+    draw = st.json
+
+    def last_element(*args, **kwargs):
+        draw(*args, **kwargs)
+        st.session_state.submitted_reviews = (*st.session_state.submitted_reviews, late)
+
+    monkeypatch.setattr(st, "json", last_element)
+    app.button[-1].click()
+    _select_ticket(app)
+    assert [toast.value for toast in app.get("toast")] == ["Review saved"]
+    monkeypatch.setattr(st, "json", draw)
+    app.run()
+    _assert_clean(app, "run after the late press")
+    assert [toast.value for toast in app.get("toast")] == ["Review saved"]
+    reviewers = [call.kwargs["reviewed_by"] for call in review_tickets.record_review.mock_calls]
+    assert reviewers == ["alice", "bob"]
+
+
+@pytest.mark.parametrize("earlier", ["waiting", "stored", "refused"])
 @pytest.mark.parametrize("stop", ["dataset", "registry", "database"])
 def test_a_stop_says_what_became_of_a_review_sent_meanwhile(
-    app_workspace, tmp_path_factory, isolated_review_store, monkeypatch, stop, stored
+    app_workspace, tmp_path_factory, isolated_review_store, monkeypatch, stop, earlier
 ):
     from src.model_registry import ModelRegistry
 
     app = _run()
     review = ReviewSubmission("reviews.db", 7, disposition="confirmed_attack", analyst="alice")
-    if stored:
-        assert review.settle(lambda: None) is None  # an earlier run had finished writing
-    app.session_state["submitted_review"] = review
+    reason = "Enter an analyst name before recording a review."
+    if earlier != "waiting":  # an earlier run had settled it, but could not say so
+        review.settle(lambda: reason if earlier == "refused" else None)
+    app.session_state["submitted_reviews"] = (review,)
     unusable = Mock(side_effect=sqlite3.DatabaseError("private-detail-do-not-display"))
     if stop == "dataset":
         _search_only(tmp_path_factory.mktemp("no-dataset"), monkeypatch)
@@ -1141,13 +1204,54 @@ def test_a_stop_says_what_became_of_a_review_sent_meanwhile(
         monkeypatch.setattr("src.feedback.FeedbackStore", unusable)
     app.run()
     _assert_clean(app, f"{stop} stop")
-    assert len(app.error) == 1 and "do-not-display" not in app.error[0].value
-    assert app.error[0].value.startswith("Review not saved. ") is not stored
-    assert [toast.value for toast in app.get("toast")] == ["Review saved"] * stored
+    said = [error.value for error in app.error]
+    toasts = [toast.value for toast in app.get("toast")]
     app.run()
-    assert not app.error[0].value.startswith("Review not saved. "), "the result is shown once"
-    assert not app.get("toast")
+    stopped = app.error[0].value  # the result is shown once; this is what is left
+    assert len(app.error) == 1 and not app.get("toast")
+    assert "not saved" not in stopped and "do-not-display" not in stopped
+    before = {"waiting": "Review not saved. ", "stored": "", "refused": f"{reason}\n\n"}
+    assert said == [before[earlier] + stopped]
+    assert toasts == ["Review saved"] * (earlier == "stored")
     isolated_review_store.record_review.assert_not_called()
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_an_interrupted_stop_still_says_what_became_of_the_review(
+    app_workspace, isolated_review_store, monkeypatch, stored
+):
+    """The database fails once, and a newer run replaces the one that was about to say so."""
+
+    app = _run()
+    review = ReviewSubmission(
+        app.session_state["triage_database"], 7, "confirmed_attack", None, "alice"
+    )
+    if stored:
+        review.settle(lambda: None)
+    app.session_state["submitted_reviews"] = (review,)
+    store = isolated_review_store
+    opened = Mock(
+        side_effect=[sqlite3.DatabaseError("private-detail-do-not-display"), store, store]
+    )
+    monkeypatch.setattr("src.feedback.FeedbackStore", opened)
+    monkeypatch.setattr(st, "error", _stopped_once(st.error))
+    app.run()
+    assert not app.error and not app.header
+
+    app.run()
+    _assert_clean(app, "the database opens again")
+    assert app.header[0].value == "Connection triage"
+    errors = [error.value for error in app.error]
+    if stored:
+        assert [toast.value for toast in app.get("toast")] == ["Review saved"] and not errors
+    else:
+        assert len(errors) == 1 and not app.get("toast")
+        assert errors[0].startswith(
+            "Review not saved. The review database could not be opened. Under **Review database**"
+        )
+    app.run()
+    assert not app.error and not app.get("toast"), "the result is shown once"
+    store.record_review.assert_not_called()
 
 
 def test_a_deleted_ticket_closes_its_form_and_says_so(app_workspace, monkeypatch):

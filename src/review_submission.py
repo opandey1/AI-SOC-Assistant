@@ -1,22 +1,25 @@
-"""A review sent from the console: stored at most once, and its result always reported.
+"""Reviews sent from the console: each stored at most once, and its result always reported.
 
 Streamlit answers every widget change with a new script run. By default
 (``runner.fastReruns``) the new run does not wait for the current one, which stops at its
 next Streamlit call. That can fall between taking a review and saving it, or between saving
 it and saying so, and the analyst was then told nothing (C12).
 
-The console therefore keeps the submission in session state until a run that showed its
+The console therefore keeps a submission in session state until a run that showed its
 result has finished. Whichever run reaches it first saves it; any later run gets the same
-result.
+result. A different review sent in the meantime waits its turn instead of replacing it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from threading import Lock
 from time import monotonic
 
+NOT_SAVED = "Review not saved."
 # An identical review this soon after the last one was stored is a double-click.
 DOUBLE_PRESS_SECONDS = 2.0
 
@@ -40,7 +43,7 @@ class ReviewSubmission:
         self._lock = Lock()
         self._settled = False
         # None once the review is stored. Until then it is not, whatever else goes wrong.
-        self._error: str | None = "Review not saved."
+        self._error: str | None = NOT_SAVED
         self._stored_at: float | None = None
 
     def settle(self, save: Callable[[], str | None]) -> str | None:
@@ -74,3 +77,28 @@ class ReviewSubmission:
             earlier._stored_at is not None
             and monotonic() - earlier._stored_at < DOUBLE_PRESS_SECONDS
         )
+
+
+def settle_all(
+    reviews: Sequence[ReviewSubmission], save: Callable[[ReviewSubmission], str | None]
+) -> tuple[str | None, str | None]:
+    """Settle the reviews in the order they were sent, and say what became of them.
+
+    Returns one message for the stored reviews and one for the others, or ``None`` for
+    either. There is more than one review only if the analyst sent another before the first
+    was answered. The messages then say how many reviews each of them is about.
+    """
+
+    errors = Counter(review.settle(partial(save, review)) for review in reviews)
+    stored, total = errors.pop(None, 0), len(reviews)
+    if total == 1:
+        return ("Review saved", None) if stored else (None, next(iter(errors)))
+
+    def some(count: int) -> str:
+        return f"{count} reviews" if count == total else f"{count} of {total} reviews"
+
+    unsaved = [
+        f"{some(count)} not saved. {error.removeprefix(NOT_SAVED).strip()}".strip()
+        for error, count in errors.items()
+    ]
+    return f"{some(stored)} saved" if stored else None, "\n\n".join(unsaved) or None

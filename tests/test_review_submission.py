@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 from threading import Event, Thread
+from unittest.mock import Mock
 
 import pytest
 
 from src import review_submission
-from src.review_submission import DOUBLE_PRESS_SECONDS, ReviewSubmission
+from src.review_submission import (
+    DOUBLE_PRESS_SECONDS,
+    NOT_SAVED,
+    ReviewSubmission,
+    settle_all,
+)
 
-FAILED = "Review not saved. Check the review database and try again."
+DATABASE = "Check the review database and try again."
+FAILED = f"{NOT_SAVED} {DATABASE}"
+INCOMPLETE = "Enter an analyst name before recording a review."
 
 
 def _draft(**changes) -> ReviewSubmission:
@@ -119,3 +127,62 @@ def test_pressing_again_after_an_error_was_shown_is_a_retry(clock):
 def test_a_different_review_never_repeats_an_earlier_one(changes):
     assert not _draft(**changes).repeats(_draft())
     assert not _draft().repeats(None)
+
+
+@pytest.mark.parametrize(
+    "results, saved, unsaved",
+    [
+        ([], None, None),
+        ([None], "Review saved", None),
+        ([FAILED], None, FAILED),
+        ([INCOMPLETE], None, INCOMPLETE),
+        ([None, None], "2 reviews saved", None),
+        ([None, INCOMPLETE], "1 of 2 reviews saved", f"1 of 2 reviews not saved. {INCOMPLETE}"),
+        ([FAILED, None], "1 of 2 reviews saved", f"1 of 2 reviews not saved. {DATABASE}"),
+        ([FAILED, FAILED], None, f"2 reviews not saved. {DATABASE}"),
+        (
+            [FAILED, None, INCOMPLETE],
+            "1 of 3 reviews saved",
+            f"1 of 3 reviews not saved. {DATABASE}\n\n1 of 3 reviews not saved. {INCOMPLETE}",
+        ),
+    ],
+)
+def test_the_answer_accounts_for_every_review(results, saved, unsaved):
+    reviews = {_draft(notes=f"draft {n}").notes: result for n, result in enumerate(results)}
+    drafts = [_draft(notes=notes) for notes in reviews]
+    assert settle_all(drafts, lambda review: reviews[review.notes]) == (saved, unsaved)
+
+
+def test_a_review_sent_during_a_save_is_stored_after_it():
+    """With a connection each, SQLite let either go first, and the older draft could win."""
+
+    first, second = _draft(notes="first"), _draft(notes="second")
+    writing, release, stored = Event(), Event(), []
+
+    def save(review):
+        if review is first:
+            writing.set()
+            release.wait(10)
+        stored.append(review.notes)
+
+    first_run = Thread(target=settle_all, args=([first], save))
+    next_run = Thread(target=settle_all, args=([first, second], save))
+    first_run.start()
+    assert writing.wait(10)
+    next_run.start()
+    next_run.join(0.2)
+    assert not stored, "the next run must wait for the first one's save"
+    release.set()
+    first_run.join(10)
+    next_run.join(10)
+    assert stored == ["first", "second"]
+
+
+def test_an_unexpected_error_leaves_the_later_reviews_for_the_next_run():
+    reviews = [_draft(notes="first"), _draft(notes="second")]
+    with pytest.raises(TypeError):
+        settle_all(reviews, Mock(side_effect=TypeError("a programming error")))
+    assert settle_all(reviews, lambda review: None) == (
+        "1 of 2 reviews saved",
+        "1 of 2 reviews not saved.",
+    )
