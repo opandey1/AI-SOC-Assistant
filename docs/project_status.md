@@ -96,13 +96,14 @@ included in its commits.
   Streamlit leaves `expanded` out of a label-only update, and the browser then drew the box
   closed. Once the runtime has loaded, the label now says "Analyzing connection" or
   "Replaying events" instead of "Loading detection runtime".
-- **C12 - Submitted reviews:** a review is stored at most once, and the analyst is told
-  what became of it. Streamlit stops a run when another change arrives, and a review that
-  the stopped run had taken was lost, or stored without a confirmation. The submission now
-  outlives its run (`src/review_submission.py`), and a later run waits for a save that is
-  still being written. A double-click stored two reviews under the All filter; it now
-  stores one. A review sent as the console stops, for its dataset, registry or database,
-  is reported as not saved. See
+- **C12 - Submitted reviews:** each review is stored at most once, in the order they were
+  sent, and the analyst is told what became of it. Streamlit stops a run when another change
+  arrives, and a review that the stopped run had taken was lost, or stored without a
+  confirmation. A submission now outlives its run (`src/review_submission.py`), and a later
+  run waits for a save that is still being written. A different review sent in the meantime
+  no longer replaces it; both are answered. A double-click stored two reviews under the All
+  filter; it now stores one. A review sent as the console stops, for its dataset, registry or
+  database, is reported as not saved, even if that message is interrupted. See
   [browser_testing.md](browser_testing.md#a-busy-console---17-december-2026).
 - **C13 - Missing dataset:** the console's message no longer mentions `--train` and
   `--test`, which only the command-line tools have. `src/ingest.py` is unchanged, because

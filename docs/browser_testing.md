@@ -576,18 +576,30 @@ that no earlier test could see, because each test waited for the app to finish.
   of session state at the top of the run, so a stopped run lost it, or stored it without
   saying so. `src/review_submission.py` now keeps the submission until a run that showed
   its result has finished. The first run to reach it saves it, and a later one waits for
-  that save and reports the same result.
+  that save and reports the same result. A different review sent in the meantime is kept
+  as well, and saved after it.
 
-**New module** `test_busy_console.py`: three cases at 1440 px, because neither fault depends
-on width. Another connection holds a database until both changes have arrived, so the
-cases do not depend on the machine's speed.
+**New module** `test_busy_console.py`: five cases at 1440 px, because neither fault depends
+on width. Another connection holds a database while the test makes both changes. The
+console logs when a run starts and when it begins to save a review, and the lock is released
+only once it has received both. The log comes from `step_log.py`, which Python loads from the
+temporary workspace as `sitecustomize.py`; the app's own files stay unmodified.
+
+The cases contain no fixed waits, but they are not independent of speed: both changes must
+arrive within the 10 seconds that the app waits for a lock, and the replay's first event must
+be drawn within its 5-second interval.
 
 1. The status box is open, with its contents, during an analysis and during a replay.
 2. A review sent just before another change is saved once and confirmed, refused with a
    message if the analyst has left the queue, or confirmed on the next workspace if it was
    already being written.
-3. A double-click on **Record review** stores one review. Under the All filter the ticket
-   stays listed after the save, and the second click stored a second row.
+3. A second press on the same draft, as in a double-click on **Record review**, stores
+   nothing more. Under the All filter the ticket stays listed after the save, and the second
+   press stored a second row.
+4. A different review sent before the first is answered does not replace it. Both are saved,
+   in the order they were sent, and both are reported: "2 reviews saved".
+5. The same, but the second has no analyst. The first is saved and the second refused, and
+   the message says so for each.
 
 **Measured in Chromium**, pressing Record review and then choosing Triage after a set gap:
 
@@ -611,15 +623,33 @@ A first version of the fix counted a result as shown once it had been sent, and 
 88: a newer run had replaced that one before the browser drew the message. The result now
 counts only when the run that showed it has finished.
 
+**Found in review.** That version still kept only the latest submission. Codex sent a second,
+different review while the first was unanswered. The same steps in Chromium, before and after:
+
+| Second review | Sent | Before: stored | Before: told | After: stored | After: told |
+|---|---|---|---|---|---|
+| Complete | Before the first save began | Second only | "Review saved" | First, second | "2 reviews saved" |
+| Complete | During the first save | Second, then first | "Review saved" | First, second | "2 reviews saved" |
+| No analyst | Before the first save began | Neither | What was missing | First | "1 of 2 reviews saved", and what was missing |
+| No analyst | During the first save | First | What was missing | First | "1 of 2 reviews saved", and what was missing |
+
+SQLite gives two waiting writers no order. In the second row the later review went first, so
+the older draft became the ticket's latest review. Codex also found that if the console
+stopped and its message was interrupted, the next run no longer said that the review had not
+been saved. It does now; that and the order of saves are checked in
+`tests/test_streamlit_app.py` and `tests/test_review_submission.py`.
+
 **Limit.** If the next change reaches the server before Streamlit has started on the press
 itself, Streamlit drops the press, and the app never learns of it. That did not happen in
 these runs.
 
-Verification, Windows, Python 3.12.14, Playwright 1.63.0 with its Chromium:
+Verification of the final version, Windows, Python 3.12.14, Playwright 1.63.0 with its
+Chromium:
 
-- The full suite passed: **31 cases** (28 plus the three new ones), 0 failures, in 13 min
-  29 s. The machine was about half as fast as on 16 December: two unrelated cases took 33.1 s
-  on the old app and 34.7 s on the new one, run in turn twice each.
-- The three new cases fail on the old app. The two that send a review passed 12 times in a
-  row on the new one.
-- The unit suite passed with 88.73% coverage (978 cases collected).
+- The full suite passed: **33 cases** (28 plus the five new ones), 0 failures, in 7 min 29 s.
+- All five new cases fail on the app before C11 and C12, and cases 4 and 5 also on the version
+  that was reviewed. The four that send reviews passed 12 times in a row, with three copies
+  running at once to slow the machine down.
+- The "After" figures above were measured again on the final version, with the same result:
+  130 of 130 told, none stored twice.
+- The unit suite passed with 88.77% coverage (1,000 cases collected).
