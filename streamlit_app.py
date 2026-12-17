@@ -458,7 +458,9 @@ for key, default_value in {
 try:
     dataset_paths = resolve_dataset_paths(search_roots=[PROJECT_ROOT, Path.cwd()])
 except FileNotFoundError as exc:
-    stop_console(str(exc))
+    # Its first sentence names the missing files; the rest is for the command-line tools.
+    missing = str(exc).partition(". ")[0]
+    stop_console(f"{missing}. Place them in the repo root or in data/, then reload this page.")
 
 registry = ModelRegistry(REGISTRY_ROOT, legacy_model=DEFAULT_MODEL)
 try:

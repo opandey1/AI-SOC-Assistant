@@ -538,17 +538,23 @@ def _search_only(folder: Path, monkeypatch) -> None:
     )
 
 
-def test_missing_dataset_is_reported_and_halts(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "present, missing",
+    [((), "KDDTrain+.txt, KDDTest+.txt"), (("KDDTrain+.txt",), "KDDTest+.txt")],
+)
+def test_missing_dataset_is_reported_and_halts(tmp_path, monkeypatch, present, missing):
     """The only path that renders nothing else. Runs everywhere - no dataset needed."""
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "src.ingest.resolve_dataset_paths",
-        lambda **kwargs: (_ for _ in ()).throw(FileNotFoundError("KDDTrain+.txt not found")),
-    )
+    for name in present:
+        (tmp_path / name).write_text("", encoding="utf-8")
+    _search_only(tmp_path, monkeypatch)
     app = _run()
     _assert_clean(app, "missing-dataset render")
-    assert app.error, "expected an error message when the dataset cannot be resolved"
+    # Not the resolver's own advice, which names command-line flags (C13).
+    assert [error.value for error in app.error] == [
+        f"Missing NSL-KDD dataset file(s): {missing}. "
+        "Place them in the repo root or in data/, then reload this page."
+    ]
     assert not app.header, "app should stop before rendering a workspace header"
 
 
