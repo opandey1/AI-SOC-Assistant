@@ -153,6 +153,9 @@ streamlit run streamlit_app.py
 
 ![AI-SOC-Assistant analyst console showing a flagged DoS connection, its SHAP drivers, and the generated incident ticket](docs/console_triage.png)
 
+*Captured in a synthetic demonstration workspace (311 training rows, documentation-range IP
+addresses): the scores are illustrative, not measured results.*
+
 The console reads the same NSL-KDD files and persists alert tickets to `state/soc_feedback.db`.
 Feedback runs save separate bundles under `models/registry/`; only explicit promotion
 changes its selected artifact. The sidebar still defaults to Baseline. Existing
