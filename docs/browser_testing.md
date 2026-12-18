@@ -579,7 +579,7 @@ that no earlier test could see, because each test waited for the app to finish.
   that save and reports the same result. A different review sent in the meantime is kept
   as well, and saved after it.
 
-**New module** `test_busy_console.py`: five cases at 1440 px, because neither fault depends
+**New module** `test_busy_console.py`: eight cases at 1440 px, because neither fault depends
 on width. Another connection holds a database while the test makes both changes. The
 console logs when a run starts and when it begins to save a review, and the lock is released
 only once it has received both. The log comes from `step_log.py`, which Python loads from the
@@ -598,8 +598,13 @@ be drawn within its 5-second interval.
    press stored a second row.
 4. A different review sent before the first is answered does not replace it. Both are saved,
    in the order they were sent, and both are reported: "2 reviews saved".
-5. The same, but the second has no analyst. The first is saved and the second refused, and
-   the message says so for each.
+5. and 6. The same, but one of the two has no analyst. The other is saved, and the messages
+   name each review by its place in the order sent: "Review 1 of 2 saved", "Review 2 of 2 not
+   saved. Enter an analyst name before recording a review."
+7. and 8. The first review is being written when the analyst sends a second and then goes to
+   Triage, or to another database. The first is saved once; the second is refused, as any
+   review is when the analyst leaves before its save begins, and nothing reaches the other
+   database.
 
 **Measured in Chromium**, pressing Record review and then choosing Triage after a set gap:
 
@@ -630,14 +635,21 @@ different review while the first was unanswered. The same steps in Chromium, bef
 |---|---|---|---|---|---|
 | Complete | Before the first save began | Second only | "Review saved" | First, second | "2 reviews saved" |
 | Complete | During the first save | Second, then first | "Review saved" | First, second | "2 reviews saved" |
-| No analyst | Before the first save began | Neither | What was missing | First | "1 of 2 reviews saved", and what was missing |
-| No analyst | During the first save | First | What was missing | First | "1 of 2 reviews saved", and what was missing |
+| No analyst | Before the first save began | Neither | What was missing | First | "Review 1 of 2 saved", and what was missing |
+| No analyst | During the first save | First | What was missing | First | "Review 1 of 2 saved", and what was missing |
 
 SQLite gives two waiting writers no order. In the second row the later review went first, so
 the older draft became the ticket's latest review. Codex also found that if the console
 stopped and its message was interrupted, the next run no longer said that the review had not
 been saved. It does now; that and the order of saves are checked in
 `tests/test_streamlit_app.py` and `tests/test_review_submission.py`.
+
+**Found in the second review.** A run that had waited for the first review then saved the
+second with its own, outdated view of the page. With the analyst gone to Triage, both reviews
+were stored and "2 reviews saved" appeared there; after a switch to a fresh database, both went
+to the old one. A run now checks that it is still the current one before each save, outside
+the save itself, so the newest run decides about the second review. Codex also found that the
+counts did not say which review was refused; the messages now name it by the order sent.
 
 **Limit.** If the next change reaches the server before Streamlit has started on the press
 itself, Streamlit drops the press, and the app never learns of it. That did not happen in
@@ -646,10 +658,12 @@ these runs.
 Verification of the final version, Windows, Python 3.12.14, Playwright 1.63.0 with its
 Chromium:
 
-- The full suite passed: **33 cases** (28 plus the five new ones), 0 failures, in 7 min 29 s.
-- All five new cases fail on the app before C11 and C12, and cases 4 and 5 also on the version
-  that was reviewed. The four that send reviews passed 12 times in a row, with three copies
-  running at once to slow the machine down.
-- The "After" figures above were measured again on the final version, with the same result:
-  130 of 130 told, none stored twice.
-- The unit suite passed with 88.77% coverage (1,000 cases collected).
+- The full suite passed: **36 cases** (28 plus the eight new ones), 0 failures, in 6 min 59 s.
+- The five cases from 17 December fail on the app before C11 and C12. On the version of the
+  second review, the four whose outcome or wording changed fail; with only the check for a
+  replaced run removed, cases 7 and 8 fail.
+- The seven that send reviews passed 9 times in a row, with three copies running at once to
+  slow the machine down.
+- The "After" figures above were measured again on the final version: 130 of 130 told, none
+  stored twice.
+- The unit suite passed with 88.81% coverage (1,004 cases collected).
