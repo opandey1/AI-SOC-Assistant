@@ -89,10 +89,11 @@ class Operation(Generic[R]):
         self._lock = Lock()
         self._request: R | None = None
 
-    def current(self, context: OperationContext) -> R | None:
+    def current(self, context: OperationContext | None = None) -> R | None:
+        """Pass a context for a current verdict; omit it for a receipt of a past action."""
         with self._lock:
             request = self._request
-            if request and request.context != context:
+            if request and context is not None and request.context != context:
                 # Even switching back must not resurrect this result. A writer still
                 # finishing in the old context continues to occupy the slot.
                 request.discarded = True

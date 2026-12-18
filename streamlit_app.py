@@ -560,7 +560,8 @@ training_context = OperationContext(
     result_database, str(selected_artifact) if selected_artifact else None, generation
 )
 triage = triage_operation.current(triage_context)
-training = training_operation.current(training_context)
+# A receipt belongs to the press, even after a DB change or a concurrent promotion.
+training = training_operation.current()
 triage_busy = triage is not None and not triage.done.is_set()
 training_busy = training is not None and not training.done.is_set()
 
@@ -1215,15 +1216,22 @@ else:
                 attempt.done.set()
             st.rerun()
 
-        if training and not training.discarded and not training.shown:
+        if training and not training.shown:
             with receipt.container():
                 if training.error:
                     st.status("Candidate training failed", state="error", expanded=True)
                     st.error(training.error)
                 else:
-                    st.status("Candidate saved; active model unchanged", state="complete")
+                    label = (
+                        "Candidate saved; active model unchanged"
+                        if training.context.generation == generation
+                        else "Candidate saved; model selection changed separately"
+                    )
+                    st.status(label, state="complete")
                     outcome = "Passed" if training.accepted else "Rejected"
                     st.caption(f"Saved candidate: {training.candidate_id} | {outcome}")
+                if training.context.database != result_database:
+                    st.text(f"Training review database: {training.context.database}")
             answered_operation = (training_operation, training)
 
         candidates = [item for item in registry.candidates() if item["kind"] == "feedback"]

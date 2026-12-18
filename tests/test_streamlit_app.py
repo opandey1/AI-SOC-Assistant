@@ -1723,6 +1723,40 @@ def test_failed_training_can_retry_and_report_a_rejected_candidate_without_selec
     candidate_view.rollback.assert_not_called()
 
 
+@pytest.mark.parametrize("saved", [True, False])
+def test_training_receipt_survives_database_and_generation_change(
+    saved, candidate_view, isolated_review_store, monkeypatch
+):
+    from src.model_registry import ModelRegistry
+
+    isolated_review_store.review_snapshot.return_value = _consensus_rows(range(5))
+    train = Mock(return_value=candidate_view.candidate)
+    if not saved:
+        train.side_effect = GovernanceError(GovernanceReason.ACTIVE_MODEL_CHANGED, "private detail")
+    monkeypatch.setattr(ModelRegistry, "create_candidate", train)
+    app = _candidate_app()
+    original = app.sidebar.text_input[0].value
+    monkeypatch.setattr(st, "rerun", _stopped_once(st.rerun))
+    app.button(key="retrain_model").click().run()
+    candidate_view.state.update(generation=1)
+    app.sidebar.text_input[0].set_value("new.db").run()
+    _assert_clean(app, "interrupted training after context change")
+    assert f"Training review database: {Path(original).resolve()}" in [t.value for t in app.text]
+    if saved:
+        assert any(
+            s.label == "Candidate saved; model selection changed separately" for s in app.status
+        )
+        assert any(candidate_view.candidate["id"] in c.value for c in app.caption)
+    else:
+        assert "The active model changed during training" in app.error[0].value
+        assert "private detail" not in app.error[0].value
+    app.sidebar.text_input[0].set_value(original).run()
+    assert not any(t.value.startswith("Training review database:") for t in app.text)
+    assert not any(c.value.startswith("Saved candidate:") for c in app.caption)
+    assert not app.error
+    train.assert_called_once()
+
+
 def _plan(report):
     return report["feedback_governance"]["weights"]
 
