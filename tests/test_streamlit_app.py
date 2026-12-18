@@ -1120,16 +1120,32 @@ def test_a_double_click_stores_one_review(app_workspace, review_tickets, monkeyp
     assert review_tickets.record_review.call_count == 2, "a later press is another review"
 
 
-@pytest.mark.parametrize("second", ["complete", "incomplete"])
-@pytest.mark.parametrize("first", ["waiting", "stored"])
+ENTER_ANALYST = "Enter an analyst name before recording a review."
+
+
+@pytest.mark.parametrize(
+    "first, second, stored, saved, refused",
+    [
+        ("waiting", "complete", ["First", "Second"], "2 reviews saved", None),
+        ("stored", "complete", ["Second"], "2 reviews saved", None),
+        ("waiting", "incomplete", ["First"], "Review 1 of 2 saved", 2),
+        ("stored", "incomplete", [], "Review 1 of 2 saved", 2),
+        ("incomplete", "complete", ["Second"], "Review 2 of 2 saved", 1),
+    ],
+)
 def test_another_review_does_not_replace_one_that_is_still_unanswered(
-    app_workspace, review_tickets, first, second
+    app_workspace, review_tickets, first, second, stored, saved, refused
 ):
     """It used to take the first one's place, so the first was lost, or stored unreported."""
 
     app = _drafted_review(analyst="bob" if second == "complete" else " ")
     earlier = ReviewSubmission(
-        app.session_state["triage_database"], 7, "needs_investigation", None, "alice", "First"
+        app.session_state["triage_database"],
+        7,
+        "needs_investigation",
+        None,
+        " " if first == "incomplete" else "alice",
+        "First",
     )
     if first == "stored":
         earlier.settle(lambda: None)  # the run that stored it was replaced before it could say so
@@ -1138,21 +1154,16 @@ def test_another_review_does_not_replace_one_that_is_still_unanswered(
     app.button[-1].click()
     _select_ticket(app)
     _assert_clean(app, "second review")
-    saved = [call.kwargs["analyst_notes"] for call in review_tickets.record_review.mock_calls]
-    expected = ["First"] * (first == "waiting") + ["Second"] * (second == "complete")
-    assert saved == expected, "each review once, in the order they were sent"
-    toasts, errors = [item.value for item in app.get("toast")], [e.value for e in app.error]
-    if second == "complete":
-        assert toasts == ["2 reviews saved"] and not errors
-    else:
-        assert toasts == ["1 of 2 reviews saved"]
-        assert errors == [
-            "1 of 2 reviews not saved. Enter an analyst name before recording a review."
-        ]
+    notes = [call.kwargs["analyst_notes"] for call in review_tickets.record_review.mock_calls]
+    assert notes == stored, "each review once, in the order they were sent"
+    assert [toast.value for toast in app.get("toast")] == [saved]
+    errors = [error.value for error in app.error]
+    assert errors == ([f"Review {refused} of 2 not saved. {ENTER_ANALYST}"] if refused else [])
+    if second == "incomplete":
         assert app.text_area[0].value == "Second", "the refused draft is still in the form"
     app.run()
     assert not app.get("toast") and not app.error, "the results are shown once"
-    assert review_tickets.record_review.call_count == len(expected)
+    assert review_tickets.record_review.call_count == len(stored)
 
 
 def test_a_run_answers_only_for_the_reviews_it_has_shown(

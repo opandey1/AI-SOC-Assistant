@@ -12,7 +12,6 @@ result. A different review sent in the meantime waits its turn instead of replac
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -80,25 +79,43 @@ class ReviewSubmission:
 
 
 def settle_all(
-    reviews: Sequence[ReviewSubmission], save: Callable[[ReviewSubmission], str | None]
+    reviews: Sequence[ReviewSubmission],
+    save: Callable[[ReviewSubmission], str | None],
+    still_current: Callable[[], object] = lambda: None,
 ) -> tuple[str | None, str | None]:
     """Settle the reviews in the order they were sent, and say what became of them.
 
+    ``still_current`` runs before each review, outside its lock, and must end a run that a
+    newer one has replaced. Such a run may have waited for the review before, and ``save``
+    may no longer match the workspace: the newer run decides about the next one.
+
     Returns one message for the stored reviews and one for the others, or ``None`` for
     either. There is more than one review only if the analyst sent another before the first
-    was answered. The messages then say how many reviews each of them is about.
+    was answered. The messages then name the reviews by the order they were sent in.
     """
 
-    errors = Counter(review.settle(partial(save, review)) for review in reviews)
-    stored, total = errors.pop(None, 0), len(reviews)
-    if total == 1:
-        return ("Review saved", None) if stored else (None, next(iter(errors)))
+    results = []
+    for review in reviews:
+        still_current()
+        results.append(review.settle(partial(save, review)))
+    if len(results) == 1:
+        return ("Review saved", None) if results[0] is None else (None, results[0])
+    numbers: dict[str | None, list[int]] = {}
+    for number, result in enumerate(results, 1):
+        numbers.setdefault(result, []).append(number)
 
-    def some(count: int) -> str:
-        return f"{count} reviews" if count == total else f"{count} of {total} reviews"
+    def which(these: list[int]) -> str:
+        """All of them: "2 reviews". Otherwise "Review 2 of 3" or "Reviews 1 and 3 of 3"."""
+        if len(these) == len(results):
+            return f"{len(results)} reviews"
+        if len(these) == 1:
+            return f"Review {these[0]} of {len(results)}"
+        named = ", ".join(map(str, these[:-1]))
+        return f"Reviews {named} and {these[-1]} of {len(results)}"
 
+    stored = numbers.pop(None, None)
     unsaved = [
-        f"{some(count)} not saved. {error.removeprefix(NOT_SAVED).strip()}".strip()
-        for error, count in errors.items()
+        f"{which(these)} not saved. {error.removeprefix(NOT_SAVED).strip()}".strip()
+        for error, these in numbers.items()
     ]
-    return f"{some(stored)} saved" if stored else None, "\n\n".join(unsaved) or None
+    return f"{which(stored)} saved" if stored else None, "\n\n".join(unsaved) or None

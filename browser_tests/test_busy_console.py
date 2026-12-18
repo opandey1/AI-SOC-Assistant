@@ -199,42 +199,82 @@ def test_a_second_press_on_the_same_draft_stores_nothing_more(console):
     assert reviewed_tickets(console) == [1]
 
 
-@pytest.mark.parametrize("second", ["complete", "incomplete"])
-def test_a_different_review_sent_meanwhile_is_answered_too(console, second):
+@pytest.mark.parametrize("blank", ["neither", "second", "first"])
+def test_a_different_review_sent_meanwhile_is_answered_too(console, blank):
     """It used to take the place of the first, which was then lost, or stored unreported."""
 
-    page, complete, stored = console.page, second == "complete", []
+    page, stored = console.page, []
+    refused = {"neither": None, "first": 1, "second": 2}[blank]  # by the order sent
     registry = empty_registry(console)
     analyze(page, alert=True)
     open_queue(page, "All")
     draft_review(page, ticket=1)
     analyst = page.get_by_role("textbox", name="Analyst", exact=True)
     notes = page.get_by_role("textbox", name="Notes", exact=True)
-    for database, mode, step in (
-        (registry, "EXCLUSIVE", "run"),  # the first review has not got as far as its save
-        (console.workspace.database, "IMMEDIATE", "saving"),  # it is being written
-    ):
+    rounds = [(registry, "EXCLUSIVE", "run")]  # the first review has not got to its save yet
+    if blank != "first":  # one without an analyst is refused before it gets that far
+        rounds.append((console.workspace.database, "IMMEDIATE", "saving"))  # it is being written
+    for database, mode, step in rounds:
         expect(page.get_by_test_id("stToast")).to_have_count(0)
-        analyst.fill(ANALYST)
-        notes.fill(f"first, {step}")
+        drafts = [f"first, {step}", f"second, {step}"]
         with locked(database, mode):
-            with reaches(console, step):
-                page.locator(SAVE).click()
-            notes.fill(f"second, {step}")
-            if not complete:
-                analyst.fill("")
-            with reaches(console, "run"):
-                page.locator(SAVE).click()
-        expect(toast(page, f"{'2' if complete else '1 of 2'} reviews saved")).to_be_visible()
-        console.screenshot(f"two-reviews-{step}")
+            for number, draft in enumerate(drafts, 1):
+                analyst.fill("" if number == refused else ANALYST)
+                notes.fill(draft)
+                with reaches(console, step if number == 1 else "run"):
+                    page.locator(SAVE).click()
+        answer = f"Review {3 - refused} of 2 saved" if refused else "2 reviews saved"
+        expect(toast(page, answer)).to_be_visible()
+        console.screenshot(f"two-reviews-{blank}-{step}")
         idle(page)
         settled(page)
         # Only now is anything that the round before left on the page gone.
-        refused = page.get_by_text(
-            "1 of 2 reviews not saved. Enter an analyst name before recording a review.", exact=True
+        message = (
+            f"Review {refused} of 2 not saved. Enter an analyst name before recording a review."
         )
-        expect(refused).to_have_count(0 if complete else 1)
-        expect(notes).to_have_value(f"second, {step}")  # what was typed is still there
-        stored += [f"first, {step}", f"second, {step}"] if complete else [f"first, {step}"]
+        expect(page.get_by_text(message, exact=True)).to_have_count(1 if refused else 0)
+        expect(notes).to_have_value(drafts[1])  # what was typed last is still there
+        stored += [draft for number, draft in enumerate(drafts, 1) if number != refused]
         saved = rows(console, "SELECT analyst_notes FROM reviews ORDER BY id")
         assert [note for (note,) in saved] == stored, "each once, in the order they were sent"
+
+
+@pytest.mark.parametrize("leave", ["workspace", "database"])
+def test_a_review_waiting_behind_another_is_refused_if_the_analyst_leaves(console, leave):
+    """The run that waited for the first review used to save the second as well."""
+
+    page, workspace = console.page, console.workspace
+    other = workspace.root / "state" / "other.db"
+    analyze(page, alert=True)
+    open_queue(page, "All")
+    draft_review(page, ticket=1)
+    notes = page.get_by_role("textbox", name="Notes", exact=True)
+    notes.fill("first")
+    with locked(workspace.database, "IMMEDIATE"):
+        with reaches(console, "saving"):
+            page.locator(SAVE).click()
+        notes.fill("second")
+        with reaches(console, "run"):
+            page.locator(SAVE).click()
+        with reaches(console, "run"):
+            if leave == "workspace":
+                select(page, "Triage")
+            else:
+                path = page.get_by_role("textbox", name="Review database", exact=True)
+                path.fill(str(other))
+                path.press("Enter")
+    expect(toast(page, "Review 1 of 2 saved")).to_be_visible()
+    idle(page)
+    settled(page)
+    expect(
+        page.get_by_text(
+            "Review 2 of 2 not saved. The review workspace or database changed. "
+            "Reselect the ticket and try again.",
+            exact=True,
+        )
+    ).to_be_visible()
+    saved = rows(console, "SELECT analyst_notes FROM reviews ORDER BY id")
+    assert [note for (note,) in saved] == ["first"]
+    if leave == "database":
+        with sqlite3.connect(other.as_uri() + "?mode=ro", uri=True) as connection:
+            assert connection.execute("SELECT COUNT(*) FROM reviews").fetchone() == (0,)

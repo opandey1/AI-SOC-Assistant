@@ -137,17 +137,23 @@ def test_a_different_review_never_repeats_an_earlier_one(changes):
         ([FAILED], None, FAILED),
         ([INCOMPLETE], None, INCOMPLETE),
         ([None, None], "2 reviews saved", None),
-        ([None, INCOMPLETE], "1 of 2 reviews saved", f"1 of 2 reviews not saved. {INCOMPLETE}"),
-        ([FAILED, None], "1 of 2 reviews saved", f"1 of 2 reviews not saved. {DATABASE}"),
+        ([None, INCOMPLETE], "Review 1 of 2 saved", f"Review 2 of 2 not saved. {INCOMPLETE}"),
+        ([INCOMPLETE, None], "Review 2 of 2 saved", f"Review 1 of 2 not saved. {INCOMPLETE}"),
         ([FAILED, FAILED], None, f"2 reviews not saved. {DATABASE}"),
+        ([NOT_SAVED, None], "Review 2 of 2 saved", "Review 1 of 2 not saved."),
         (
             [FAILED, None, INCOMPLETE],
-            "1 of 3 reviews saved",
-            f"1 of 3 reviews not saved. {DATABASE}\n\n1 of 3 reviews not saved. {INCOMPLETE}",
+            "Review 2 of 3 saved",
+            f"Review 1 of 3 not saved. {DATABASE}\n\nReview 3 of 3 not saved. {INCOMPLETE}",
+        ),
+        (
+            [None, None, FAILED, None],
+            "Reviews 1, 2 and 4 of 4 saved",
+            f"Review 3 of 4 not saved. {DATABASE}",
         ),
     ],
 )
-def test_the_answer_accounts_for_every_review(results, saved, unsaved):
+def test_the_answer_names_each_review_by_the_order_it_was_sent_in(results, saved, unsaved):
     reviews = {_draft(notes=f"draft {n}").notes: result for n, result in enumerate(results)}
     drafts = [_draft(notes=notes) for notes in reviews]
     assert settle_all(drafts, lambda review: reviews[review.notes]) == (saved, unsaved)
@@ -183,6 +189,52 @@ def test_an_unexpected_error_leaves_the_later_reviews_for_the_next_run():
     with pytest.raises(TypeError):
         settle_all(reviews, Mock(side_effect=TypeError("a programming error")))
     assert settle_all(reviews, lambda review: None) == (
-        "1 of 2 reviews saved",
-        "1 of 2 reviews not saved.",
+        "Review 2 of 2 saved",
+        "Review 1 of 2 not saved.",
     )
+
+
+class Replaced(BaseException):
+    """What Streamlit raises in a run that a newer one has replaced."""
+
+
+def test_a_run_that_was_replaced_starts_no_further_save():
+    """It waited for the first save. The run that replaced it decides about the second."""
+
+    first, second = _draft(notes="first"), _draft(notes="second")
+    writing, release, replaced, stored, outcome = Event(), Event(), Event(), [], []
+
+    def save(review):
+        if review is first:
+            writing.set()
+            release.wait(10)
+        stored.append(review.notes)
+
+    def still_current():
+        if replaced.is_set():
+            raise Replaced
+
+    def older_run():
+        try:
+            settle_all([first, second], save, still_current)
+        except Replaced:
+            outcome.append("stopped")
+
+    writer = Thread(target=settle_all, args=([first], save))
+    writer.start()
+    assert writing.wait(10)
+    older = Thread(target=older_run)
+    older.start()
+    older.join(0.2)
+    assert older.is_alive(), "it waits for the first save"
+    replaced.set()  # the analyst left the queue meanwhile
+    release.set()
+    writer.join(10)
+    older.join(10)
+    assert outcome == ["stopped"] and stored == ["first"]
+    left = f"{NOT_SAVED} The review workspace or database changed."
+    assert settle_all([first, second], lambda review: left) == (
+        "Review 1 of 2 saved",
+        "Review 2 of 2 not saved. The review workspace or database changed.",
+    )
+    assert stored == ["first"]

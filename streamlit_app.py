@@ -399,18 +399,23 @@ def answer_reviews(save: Callable[[ReviewSubmission], str | None]) -> str | None
     waiting = [
         review for review in st.session_state.get("submitted_reviews", ()) if not review.shown
     ]
-    saved, unsaved = settle_all(waiting, save)
+    saved, unsaved = settle_all(waiting, save, still_current=stop_if_replaced)
     answered_reviews.extend(waiting)
     if saved:
         st.toast(saved, icon=":material/check_circle:")
     return unsaved
 
 
+def stop_if_replaced() -> None:
+    """End this run here if a newer one has started. Any session-state access does that."""
+    st.session_state.get("submitted_reviews")
+
+
 def finish_reviews() -> None:
     """Call when this run has drawn everything. Only then has the analyst seen its answers:
     if a newer run replaces this one first, the browser may drop what it had just drawn.
     """
-    st.session_state.get("submitted_reviews")  # any access stops a run that was replaced
+    stop_if_replaced()
     for review in answered_reviews:  # not one sent since, which this run has not answered
         review.shown = True
 
