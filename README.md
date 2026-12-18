@@ -547,6 +547,7 @@ src/
   queue_health.py read-only review-queue counts and aging
   triage_assessor.py    advisory triage verdicts and their metrics (backtest only)
   retrain.py      analyst-feedback Random Forest update
+  review_submission.py  one submitted review: stored at most once, always reported
   runtime.py      shared single-connection analysis runtime
   streaming.py    delayed replay plus Kafka consumer/publisher
   ui.py           analyst console design system: tokens, CSS, and render helpers

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -69,6 +71,7 @@ def test_browser_environment_ignores_provider_and_global_config_overrides(tmp_pa
     monkeypatch.setenv("SOC_LLM_PROVIDER", "openai")
     monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", "true")
     monkeypatch.setenv("STREAMLIT_SERVER_PORT", "8501")
+    monkeypatch.setenv("COV_CORE_SOURCE", ".")
     env = support.child_environment(workspace)
     assert env["SOC_LLM_PROVIDER"] == "template"
     assert env["SOC_ENABLE_THREAT_INTEL"] == "false"
@@ -76,9 +79,34 @@ def test_browser_environment_ignores_provider_and_global_config_overrides(tmp_pa
     assert env["HOME"] == env["USERPROFILE"] == str(workspace.root / "home")
     assert "STREAMLIT_SERVER_PORT" not in env
     assert "SOC_API_KEY" not in env
+    assert "COV_CORE_SOURCE" not in env
     assert all(
         key not in env for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ABUSEIPDB_API_KEY")
     )
+
+
+def test_step_log_sees_each_run_and_save_of_an_unmodified_app(tmp_path):
+    workspace = support.prepare_workspace(tmp_path / "application")
+    support.log_steps(workspace)
+    assert support.steps_taken(workspace, "run") == 0
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from src.feedback import FeedbackStore\n"
+            "from src.ingest import resolve_dataset_paths\n"
+            "resolve_dataset_paths(), resolve_dataset_paths()\n"
+            "try:\n"
+            "    FeedbackStore('reviews.db').record_review(1, disposition='confirmed_attack')\n"
+            "except KeyError:\n"
+            "    print('no such ticket')\n",
+        ],
+        cwd=workspace.root,
+        env=support.child_environment(workspace),
+        check=True,
+    )
+    assert support.steps_taken(workspace, "run") == 2
+    assert support.steps_taken(workspace, "saving") == 1
 
 
 def test_browser_server_refuses_exited_process_even_if_port_is_healthy(monkeypatch):

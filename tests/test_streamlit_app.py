@@ -35,15 +35,19 @@ from unittest.mock import Mock
 
 import pytest
 import pandas as pd
+import streamlit as st
 
+from streamlit.elements.lib.mutable_status_container import StatusContainer
+from streamlit.runtime.scriptrunner_utils.exceptions import StopException
 from streamlit.testing.v1 import AppTest
 
 from src import queue_health, ui
-from src.ingest import MODEL_INPUT_COLUMNS, NSL_KDD_COLUMNS, DatasetPaths
+from src.ingest import MODEL_INPUT_COLUMNS, NSL_KDD_COLUMNS, DatasetPaths, resolve_dataset_paths
 from src.feedback import CORRECTABLE_CLASSES, FeedbackStore, TicketRecord
 from src.feedback_policy import build_cohort
 from src.governance_errors import GovernanceError, GovernanceReason
 from src.retrain import RetrainingReport
+from src.review_submission import ReviewSubmission
 from src.runtime import ConnectionAnalysis
 from src.train import ConnectionScore
 
@@ -321,6 +325,35 @@ def test_triage_internal_failure_is_safe_and_retryable(triage_runtime, failure_s
     assert app.status[0].state == "complete"
 
 
+@pytest.mark.parametrize(
+    "mode, working, complete",
+    [
+        ("Dataset row", "Analyzing connection", "Analysis complete"),
+        ("JSON record", "Analyzing connection", "Analysis complete"),
+        ("Live replay", "Replaying events", "Replay complete: 3 of 3 requested"),
+    ],
+)
+def test_triage_status_stays_open_and_names_each_step(
+    triage_runtime, monkeypatch, mode, working, complete
+):
+    """C11: Streamlit omits `expanded` from a label-only update, and the browser then draws
+    the box closed. The browser suite checks that it is really open during a replay."""
+
+    update, updates = StatusContainer.update, []
+
+    def recorded(self, **changes):
+        updates.append((changes.get("label"), changes.get("expanded")))
+        return update(self, **changes)
+
+    monkeypatch.setattr(StatusContainer, "update", recorded)
+    app = _run()
+    app.segmented_control(key="triage_input").set_value(mode).run()
+    if mode == "Live replay":
+        app.number_input(key="triage_replay_delay").set_value(0.0)
+    _submit_triage(app)
+    assert updates == [("Loading detection runtime", True), (working, True), (complete, False)]
+
+
 def test_triage_validation_error_is_not_an_app_exception(triage_runtime):
     triage_runtime.scorer.side_effect = ValueError("unsafe raw payload")
     app = _submit_triage(_run())
@@ -496,17 +529,32 @@ def test_unverifiable_model_registry_stops_before_the_sidebar(
     assert "registry-detail-do-not-display" not in _html(app)
 
 
-def test_missing_dataset_is_reported_and_halts(tmp_path, monkeypatch):
+def _search_only(folder: Path, monkeypatch) -> None:
+    """The real dataset search, in this folder only: a local copy may sit in the project."""
+
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(
+        "src.ingest.resolve_dataset_paths", lambda **kwargs: resolve_dataset_paths()
+    )
+
+
+@pytest.mark.parametrize(
+    "present, missing",
+    [((), "KDDTrain+.txt, KDDTest+.txt"), (("KDDTrain+.txt",), "KDDTest+.txt")],
+)
+def test_missing_dataset_is_reported_and_halts(tmp_path, monkeypatch, present, missing):
     """The only path that renders nothing else. Runs everywhere - no dataset needed."""
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "src.ingest.resolve_dataset_paths",
-        lambda **kwargs: (_ for _ in ()).throw(FileNotFoundError("KDDTrain+.txt not found")),
-    )
+    for name in present:
+        (tmp_path / name).write_text("", encoding="utf-8")
+    _search_only(tmp_path, monkeypatch)
     app = _run()
     _assert_clean(app, "missing-dataset render")
-    assert app.error, "expected an error message when the dataset cannot be resolved"
+    # Not the resolver's own advice, which names command-line flags (C13).
+    assert [error.value for error in app.error] == [
+        f"Missing NSL-KDD dataset file(s): {missing}. "
+        "Place them in the repo root or in data/, then reload this page."
+    ]
     assert not app.header, "app should stop before rendering a workspace header"
 
 
@@ -561,7 +609,7 @@ def test_an_unusable_review_database_keeps_the_sidebar_usable(
     assert not app.header, "the workspaces need the store, so they must not render"
     assert app.sidebar.text_input[0].value  # the path can still be corrected
 
-    app.session_state["pending_review"] = (str(app_workspace / "x.db"), 1, "review_1")
+    app.session_state["submitted_reviews"] = (ReviewSubmission(str(app_workspace / "x.db"), 1),)
     app.run()
     assert app.error[0].value.startswith("Review not saved. The review database")
 
@@ -841,8 +889,9 @@ def test_submission_without_a_disposition_is_refused_without_a_write(app_workspa
 
     app = _select_ticket(_review_app())
     assert app.radio[0].value is None
-    review_key = app.radio[0].key.removesuffix("_disposition")
-    app.session_state["pending_review"] = (app.session_state["triage_database"], 7, review_key)
+    app.session_state["submitted_reviews"] = (
+        ReviewSubmission(app.session_state["triage_database"], 7, analyst="alice"),
+    )
     _select_ticket(app)
     _assert_clean(app, "submission without a disposition")
     assert "Choose a disposition before recording a review." in app.error[0].value
@@ -946,6 +995,313 @@ def test_review_submit_explains_why_save_failed(app_workspace, review_tickets, c
         review_tickets.record_review.assert_not_called()
     else:
         assert review_tickets.record_review.call_args.args == (7,)
+
+
+def _stopped_once(function):
+    """Its first call ends the run, as Streamlit does when a newer run has started."""
+
+    stops = [StopException()]
+
+    def stopped(*args, **kwargs):
+        if stops:
+            raise stops.pop()
+        return function(*args, **kwargs)
+
+    return stopped
+
+
+def _drafted_review(analyst: str = "alice") -> AppTest:
+    app = _select_ticket(_review_app())
+    app.radio[0].set_value("confirmed_attack")
+    _select_ticket(app)
+    app.main.text_input[0].set_value(analyst)
+    return app
+
+
+@pytest.mark.parametrize("stopped", ["before the save", "after the save"])
+def test_a_review_outlives_the_run_that_received_it(
+    app_workspace, review_tickets, monkeypatch, stopped
+):
+    """C12: the review was taken out of session state first, so it died with that run."""
+
+    from src.model_registry import ModelRegistry
+
+    app = _drafted_review()
+    if stopped == "before the save":
+        monkeypatch.setattr(ModelRegistry, "state", _stopped_once(ModelRegistry.state))
+    else:
+        monkeypatch.setattr(st, "toast", _stopped_once(st.toast))
+    app.button[-1].click().run()
+    _assert_clean(app, "stopped run")
+    assert not app.get("toast")
+    assert review_tickets.record_review.call_count == (stopped == "after the save")
+
+    app.run()
+    _assert_clean(app, "next run")
+    assert [toast.value for toast in app.get("toast")] == ["Review saved"]
+    assert not app.error
+    review_tickets.record_review.assert_called_once_with(
+        7,
+        disposition="confirmed_attack",
+        corrected_class=None,
+        analyst_notes="",
+        reviewed_by="alice",
+    )
+    app.run()
+    assert not app.get("toast"), "the result is shown once"
+    review_tickets.record_review.assert_called_once()
+
+
+@pytest.mark.parametrize("change", ["workspace", "database"])
+def test_a_stored_review_is_confirmed_wherever_the_analyst_went(
+    app_workspace, review_tickets, monkeypatch, change
+):
+    app = _drafted_review()
+    monkeypatch.setattr(st, "toast", _stopped_once(st.toast))
+    app.button[-1].click().run()
+    if change == "workspace":
+        app.segmented_control[0].set_value("Triage").run()
+        assert app.header[0].value == "Connection triage"
+    else:
+        app.sidebar.text_input[0].set_value("other-review-database.db").run()
+    _assert_clean(app, f"{change} changed after the save")
+    assert [toast.value for toast in app.get("toast")] == ["Review saved"]
+    assert not app.error, "it was saved, so nothing may say otherwise"
+    review_tickets.record_review.assert_called_once()
+
+
+def test_a_refused_review_is_explained_by_the_next_run(app_workspace, review_tickets):
+    app = _drafted_review(analyst="  ")
+    queue = review_tickets.summary.return_value
+    review_tickets.summary.side_effect = [StopException(), queue, queue]
+    app.button[-1].click().run()
+    assert not app.error, "the run stopped before it could show the error"
+    app.run()
+    assert app.error[0].value == "Enter an analyst name before recording a review."
+    app.run()
+    assert not app.error, "the result is shown once"
+    review_tickets.record_review.assert_not_called()
+
+
+def test_a_result_counts_as_shown_only_once_its_run_has_finished(app_workspace, review_tickets):
+    """A newer run can replace this one before the browser has drawn its message."""
+
+    app = _drafted_review()
+    queue = review_tickets.summary.return_value
+    review_tickets.summary.side_effect = [StopException(), queue, queue]
+    app.button[-1].click().run()
+    for finished in (True, False):
+        assert [toast.value for toast in app.get("toast")] == ["Review saved"]
+        app.run()
+        assert bool(app.get("toast")) is finished
+    review_tickets.record_review.assert_called_once()
+
+
+def test_a_double_click_stores_one_review(app_workspace, review_tickets, monkeypatch):
+    """Under All the saved ticket stays listed, so the second click still finds its form."""
+
+    now = [100.0]
+    monkeypatch.setattr("src.review_submission.monotonic", lambda: now[0])
+    app = _review_app()
+    app.segmented_control(key="review_state").set_value("all").run()
+    _select_ticket(app)
+    app.radio[0].set_value("confirmed_attack")
+    _select_ticket(app)
+    app.main.text_input[0].set_value("alice")
+    for _ in range(2):
+        app.button[-1].click()
+        _select_ticket(app)
+        now[0] += 0.3
+    review_tickets.record_review.assert_called_once()
+
+    now[0] += 5
+    app.button[-1].click()
+    _select_ticket(app)
+    assert review_tickets.record_review.call_count == 2, "a later press is another review"
+
+
+ENTER_ANALYST = "Enter an analyst name before recording a review."
+
+
+@pytest.mark.parametrize(
+    "first, second, stored, saved, refused",
+    [
+        ("waiting", "complete", ["First", "Second"], "2 reviews saved", None),
+        ("stored", "complete", ["Second"], "2 reviews saved", None),
+        ("waiting", "incomplete", ["First"], "Review 1 of 2 saved", 2),
+        ("stored", "incomplete", [], "Review 1 of 2 saved", 2),
+        ("incomplete", "complete", ["Second"], "Review 2 of 2 saved", 1),
+    ],
+)
+def test_another_review_does_not_replace_one_that_is_still_unanswered(
+    app_workspace, review_tickets, first, second, stored, saved, refused
+):
+    """It used to take the first one's place, so the first was lost, or stored unreported."""
+
+    app = _drafted_review(analyst="bob" if second == "complete" else " ")
+    earlier = ReviewSubmission(
+        app.session_state["triage_database"],
+        7,
+        "needs_investigation",
+        None,
+        " " if first == "incomplete" else "alice",
+        "First",
+    )
+    if first == "stored":
+        earlier.settle(lambda: None)  # the run that stored it was replaced before it could say so
+    app.session_state["submitted_reviews"] = (earlier,)
+    app.text_area[0].set_value("Second")
+    app.button[-1].click()
+    _select_ticket(app)
+    _assert_clean(app, "second review")
+    notes = [call.kwargs["analyst_notes"] for call in review_tickets.record_review.mock_calls]
+    assert notes == stored, "each review once, in the order they were sent"
+    assert [toast.value for toast in app.get("toast")] == [saved]
+    errors = [error.value for error in app.error]
+    assert errors == ([f"Review {refused} of 2 not saved. {ENTER_ANALYST}"] if refused else [])
+    if second == "incomplete":
+        assert app.text_area[0].value == "Second", "the refused draft is still in the form"
+    app.run()
+    assert not app.get("toast") and not app.error, "the results are shown once"
+    assert review_tickets.record_review.call_count == len(stored)
+
+
+def test_a_run_answers_only_for_the_reviews_it_has_shown(
+    app_workspace, review_tickets, monkeypatch
+):
+    """The next press can arrive after a run has drawn its last element, but before it ends."""
+
+    app = _drafted_review()
+    late = ReviewSubmission(
+        app.session_state["triage_database"], 7, "confirmed_attack", None, "bob"
+    )
+    draw = st.json
+
+    def last_element(*args, **kwargs):
+        draw(*args, **kwargs)
+        st.session_state.submitted_reviews = (*st.session_state.submitted_reviews, late)
+
+    monkeypatch.setattr(st, "json", last_element)
+    app.button[-1].click()
+    _select_ticket(app)
+    assert [toast.value for toast in app.get("toast")] == ["Review saved"]
+    monkeypatch.setattr(st, "json", draw)
+    app.run()
+    _assert_clean(app, "run after the late press")
+    assert [toast.value for toast in app.get("toast")] == ["Review saved"]
+    reviewers = [call.kwargs["reviewed_by"] for call in review_tickets.record_review.mock_calls]
+    assert reviewers == ["alice", "bob"]
+
+
+@pytest.mark.parametrize("earlier", ["waiting", "stored", "refused"])
+@pytest.mark.parametrize("stop", ["dataset", "registry", "database"])
+def test_a_stop_says_what_became_of_a_review_sent_meanwhile(
+    app_workspace, tmp_path_factory, isolated_review_store, monkeypatch, stop, earlier
+):
+    from src.model_registry import ModelRegistry
+
+    app = _run()
+    review = ReviewSubmission("reviews.db", 7, disposition="confirmed_attack", analyst="alice")
+    reason = "Enter an analyst name before recording a review."
+    if earlier != "waiting":  # an earlier run had settled it, but could not say so
+        review.settle(lambda: reason if earlier == "refused" else None)
+    app.session_state["submitted_reviews"] = (review,)
+    unusable = Mock(side_effect=sqlite3.DatabaseError("private-detail-do-not-display"))
+    if stop == "dataset":
+        _search_only(tmp_path_factory.mktemp("no-dataset"), monkeypatch)
+    elif stop == "registry":
+        monkeypatch.setattr(ModelRegistry, "state", unusable)
+    else:
+        monkeypatch.setattr("src.feedback.FeedbackStore", unusable)
+    app.run()
+    _assert_clean(app, f"{stop} stop")
+    said = [error.value for error in app.error]
+    toasts = [toast.value for toast in app.get("toast")]
+    app.run()
+    stopped = app.error[0].value  # the result is shown once; this is what is left
+    assert len(app.error) == 1 and not app.get("toast")
+    assert "not saved" not in stopped and "do-not-display" not in stopped
+    before = {"waiting": "Review not saved. ", "stored": "", "refused": f"{reason}\n\n"}
+    assert said == [before[earlier] + stopped]
+    assert toasts == ["Review saved"] * (earlier == "stored")
+    isolated_review_store.record_review.assert_not_called()
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_an_interrupted_stop_still_says_what_became_of_the_review(
+    app_workspace, isolated_review_store, monkeypatch, stored
+):
+    """The database fails once, and a newer run replaces the one that was about to say so."""
+
+    app = _run()
+    review = ReviewSubmission(
+        app.session_state["triage_database"], 7, "confirmed_attack", None, "alice"
+    )
+    if stored:
+        review.settle(lambda: None)
+    app.session_state["submitted_reviews"] = (review,)
+    store = isolated_review_store
+    opened = Mock(
+        side_effect=[sqlite3.DatabaseError("private-detail-do-not-display"), store, store]
+    )
+    monkeypatch.setattr("src.feedback.FeedbackStore", opened)
+    monkeypatch.setattr(st, "error", _stopped_once(st.error))
+    app.run()
+    assert not app.error and not app.header
+
+    app.run()
+    _assert_clean(app, "the database opens again")
+    assert app.header[0].value == "Connection triage"
+    errors = [error.value for error in app.error]
+    if stored:
+        assert [toast.value for toast in app.get("toast")] == ["Review saved"] and not errors
+    else:
+        assert len(errors) == 1 and not app.get("toast")
+        assert errors[0].startswith(
+            "Review not saved. The review database could not be opened. Under **Review database**"
+        )
+    app.run()
+    assert not app.error and not app.get("toast"), "the result is shown once"
+    store.record_review.assert_not_called()
+
+
+def test_a_deleted_ticket_closes_its_form_and_says_so(app_workspace, monkeypatch):
+    """The real store, unlike the mock above, stops listing a ticket that was deleted."""
+
+    store = FeedbackStore(app_workspace / "reviews.db")
+    for number in (1, 2):
+        store.log_analysis(
+            SimpleNamespace(
+                source_ip="192.0.2.7",
+                predicted_class="dos",
+                score=SimpleNamespace(
+                    rf_confidence=0.9,
+                    fused_confidence=0.8,
+                    fused_anomaly=True,
+                    alert_reason="both",
+                ),
+                raw_record={},
+                evidence={"predicted_class": "dos"},
+                ticket="Test-only incident ticket",
+                model_version="test-model",
+            ),
+            event_id=f"event-{number}",
+            source="test-only",
+        )
+    monkeypatch.setattr("src.feedback.FeedbackStore", lambda _path: store)
+    app = _drafted_review()
+    assert "Ticket #2" in _html(app)
+    table = app.dataframe[0].key
+    with closing(sqlite3.connect(store.path)) as connection:
+        connection.execute("DELETE FROM tickets WHERE id = 2")
+        connection.commit()
+    app.session_state[table] = {"selection": {"rows": [0], "columns": [], "cells": []}}
+    app.button[-1].click().run()
+    _assert_clean(app, "review of a deleted ticket")
+    assert app.error[0].value.startswith("Review not saved. The selected ticket no longer exists.")
+    assert app.dataframe[0].key != table and not app.radio
+    assert "No ticket selected" in _html(app)
+    assert store.summary() == dict(total=1, reviewed=0, unreviewed=1, false_positives=0)
 
 
 def test_model_controls_are_disabled_without_a_reviewed_cohort(
