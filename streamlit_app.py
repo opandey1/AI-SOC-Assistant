@@ -28,6 +28,7 @@ import pandas as pd
 
 from src import ui
 from src.agent import normalize_source_ip
+from src.console_operation import Operation, OperationContext, Request, Training, Triage
 from src.feedback import CORRECTABLE_CLASSES, REVIEW_DISPOSITIONS, FeedbackStore
 from src.governance_errors import GovernanceError, GovernanceReason
 from src.ingest import MODEL_INPUT_COLUMNS, NSL_KDD_COLUMNS, load_nsl_kdd, resolve_dataset_paths
@@ -67,14 +68,13 @@ GOVERNANCE_ERROR_MESSAGES = {
 }
 
 
-def show_governance_failure(error: Exception, event: str, fallback: str) -> None:
+def governance_failure_message(error: Exception, event: str, fallback: str) -> str:
     reason = error.reason if isinstance(error, GovernanceError) else None
     if isinstance(reason, GovernanceReason) and reason in GOVERNANCE_ERROR_MESSAGES:
         LOGGER.warning("%s reason=%s type=%s", event, reason.value, type(error).__name__)
-        st.error(f"{GOVERNANCE_ERROR_MESSAGES[reason]} (`{reason.value}`)")
-    else:
-        LOGGER.warning("%s reason=unexpected type=%s", event, type(error).__name__)
-        st.error(fallback)
+        return f"{GOVERNANCE_ERROR_MESSAGES[reason]} (`{reason.value}`)"
+    LOGGER.warning("%s reason=unexpected type=%s", event, type(error).__name__)
+    return fallback
 
 
 def weight_plan_rows(weights, requested_weight) -> list[tuple[str, float, float, float]] | None:
@@ -265,6 +265,38 @@ def show_replay_feed(rows: list[dict[str, object]], requested: int) -> None:
     )
 
 
+def show_triage_result(result: Triage | None) -> None:
+    if result and not result.shown and result.complete:
+        status = st.status(result.label, state="complete", expanded=False)
+        status.write(f"Active model: {result.analysis.model_version}")
+        if result.rows:
+            count = len(result.rows)
+            status.progress(1.0, text=f"{count}/{count} available events")
+            for row in result.rows:
+                status.write(f"{row['Event']}: {row['Class']} / {row['Verdict']}")
+    if result and result.error:
+        st.status("Replay failed" if result.requested else "Analysis failed", state="error")
+        st.error(f"{result.mode}: {result.error}", icon=":material/error:")
+    if result and result.rows and not result.complete:
+        st.warning(
+            f"Replay stopped after {len(result.rows)} processed event(s). Already stored alert tickets are retained; remaining events were not processed."
+        )
+    if result and result.analysis is not None:
+        event_info = result.event
+        st.caption(
+            f"Last scored event: {event_info['id']} | {event_info['source']} | {event_info['source_ip']} | model {event_info['model']}"
+        )
+        show_analysis(result.analysis, result.ticket_id)
+    else:
+        st.html(
+            ui.empty_state(
+                ui.ICON_SCAN,
+                "No connection scored yet",
+                "No current verdict, SHAP evidence or incident ticket is available.",
+            )
+        )
+
+
 def show_queue_health(database: str) -> None:
     """Phase 0 queue counts and aging, read through a separate read-only connection."""
 
@@ -350,17 +382,12 @@ def show_queue_health(database: str) -> None:
         )
 
 
-def reset_triage_result() -> None:
-    for key, value in {
-        "last_analysis": None,
-        "last_ticket_id": None,
-        "last_event": None,
-        "triage_error": None,
-        "replay_rows": [],
-        "replay_requested": 0,
-        "triage_request_mode": None,
-    }.items():
-        st.session_state[key] = value
+def wait_for_operation(request: Request, slot, label: str) -> None:
+    """A replaced run may still be writing. Let the analyst leave this wait too."""
+    slot.status(label, expanded=True)
+    while not request.done.wait(timeout=0.1):
+        stop_if_replaced()
+    st.rerun()  # refresh the registry, cohort and button after the write
 
 
 def resolve_database_path(value: str) -> Path:
@@ -373,7 +400,8 @@ def resolve_database_path(value: str) -> Path:
         raise OSError("the review database path loops through symbolic links") from exc
 
 
-answered_reviews: list[ReviewSubmission] = []  # by this run; see finish_reviews
+answered_reviews: list[ReviewSubmission] = []  # by this run; see finish_run
+answered_operation: tuple[Operation, Request] | None = None
 
 
 def remember_review(database: str, ticket_id: int, review_key: str) -> None:
@@ -411,17 +439,20 @@ def stop_if_replaced() -> None:
     st.session_state.get("submitted_reviews")
 
 
-def finish_reviews() -> None:
+def finish_run() -> None:
     """Call when this run has drawn everything. Only then has the analyst seen its answers:
     if a newer run replaces this one first, the browser may drop what it had just drawn.
     """
     stop_if_replaced()
     for review in answered_reviews:  # not one sent since, which this run has not answered
         review.shown = True
+    if answered_operation:
+        operation, request = answered_operation
+        operation.acknowledge(request)
 
 
 def stop_run() -> None:
-    finish_reviews()
+    finish_run()
     st.stop()
 
 
@@ -459,18 +490,12 @@ def save_review(store: FeedbackStore, review: ReviewSubmission) -> str | None:
     return None
 
 
-for key, default_value in {
-    "last_analysis": None,
-    "last_ticket_id": None,
-    "last_retrain_report": None,
-    "last_event": None,
-    "triage_error": None,
-    "replay_rows": [],
-    "replay_requested": 0,
-    "triage_request_mode": None,
-}.items():
-    if key not in st.session_state:
-        st.session_state[key] = default_value
+if "triage_operation" not in st.session_state:
+    st.session_state.triage_operation = Operation[Triage]()
+if "training_operation" not in st.session_state:
+    st.session_state.training_operation = Operation[Training]()
+triage_operation = st.session_state.triage_operation
+training_operation = st.session_state.training_operation
 
 try:
     dataset_paths = resolve_dataset_paths(search_roots=[PROJECT_ROOT, Path.cwd()])
@@ -527,10 +552,26 @@ except (OSError, ValueError, sqlite3.Error) as exc:
         "The review database could not be opened. Under **Review database** in the "
         "sidebar, enter a SQLite file, or a new file in a folder you can write to."
     )
-if st.session_state.get("triage_database") != result_database:
-    reset_triage_result()
-    st.session_state.triage_database = result_database
 active_model_path = str(selected_artifact) if model_mode == "Retrained" else None
+generation = registry_state["generation"]
+triage_context = OperationContext(result_database, active_model_path, generation)
+# Candidate evaluation always uses the registry reference, not the sidebar detector.
+training_context = OperationContext(
+    result_database, str(selected_artifact) if selected_artifact else None, generation
+)
+triage = triage_operation.current(triage_context)
+training = training_operation.current(training_context)
+triage_busy = triage is not None and not triage.done.is_set()
+training_busy = training is not None and not training.done.is_set()
+
+# The container check reads these fields. They mirror a settled result, never a
+# half-published verdict from a run that Streamlit stopped.
+result = triage if triage and not triage_busy and not triage.discarded else None
+st.session_state.triage_database = result_database
+st.session_state.last_analysis = result.analysis if result else None
+st.session_state.last_ticket_id = result.ticket_id if result else None
+st.session_state.last_event = result.event if result else None
+st.session_state.replay_rows = result.rows if result else []
 
 st.html(
     ui.topbar(
@@ -636,162 +677,132 @@ if view == "Triage":
                             key="triage_replay_delay",
                         )
                     )
-            submitted = st.form_submit_button(
+            # Read the trigger from the previous, enabled button before registering
+            # its disabled replacement. The operation, not the widget, guards the work.
+            submitted = st.session_state.get("triage_submit", False)
+            st.form_submit_button(
                 "Start replay" if input_mode == "Live replay" else "Analyze connection",
                 type="primary",
                 icon=":material/play_arrow:",
                 key="triage_submit",
+                disabled=triage_busy or submitted,
             )
 
         feed_slot = st.empty()
+        # Clear the entire previous verdict and ticket now. Streamlit otherwise
+        # leaves the old elements below the new progress bar until the run ends.
+        result_slot = st.empty()
+        if triage_busy:
+            wait_for_operation(triage, result_slot, "Finishing the previous triage request")
         if submitted:
-            # A failed new request must not leave the previous verdict looking current.
-            reset_triage_result()
-            st.session_state.triage_request_mode = input_mode
-            st.session_state.replay_requested = replay_count if input_mode == "Live replay" else 0
+            request = Triage(
+                triage_context, input_mode, replay_count if input_mode == "Live replay" else 0
+            )
+            if not triage_operation.claim(request):
+                st.rerun()  # a second press crossed the first, not yet displayed outcome
             stage = "input"
-            with st.status("Validating connection input", expanded=True) as status:
-                try:
-                    event = None
-                    if input_mode != "Live replay":
-                        source_ip = normalize_source_ip(source_ip)
-                    if input_mode == "JSON record":
-                        record = json.loads(raw_json)
-                        if not isinstance(record, dict):
-                            raise ValueError("Connection JSON must be an object.")
-                        event = event_from_payload(
-                            {
-                                "connection": record,
-                                "source_ip": source_ip,
-                                "source": "dashboard-json",
-                                "event_id": f"dashboard-json-{uuid4()}",
-                            }
-                        )
-                    elif not 0 <= row_index < test_rows:
-                        raise IndexError("The selected row is outside the test dataset.")
-                    elif input_mode == "Dataset row":
-                        event = ConnectionEvent(
-                            event_id=f"dashboard-row-{row_index}-{uuid4()}",
-                            observed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                            source_ip=source_ip,
-                            source="dashboard-row",
-                            record=load_raw_test_row(str(dataset_paths.test), row_index),
-                        )
-                    stage = "runtime"
-                    # Streamlit leaves `expanded` out of a label-only update, and the browser
-                    # then draws the box closed, hiding the replay's progress (C11).
-                    status.update(label="Loading detection runtime", expanded=True)
-                    runtime = get_runtime(
-                        str(dataset_paths.train), str(dataset_paths.test), active_model_path
-                    )
-                    status.write(f"Active model: {runtime.model_version}")
-                    status.update(
-                        label=(
-                            "Replaying events"
-                            if input_mode == "Live replay"
-                            else "Analyzing connection"
-                        ),
-                        expanded=True,
-                    )
-                    events = (
-                        replay_events(
-                            runtime.dataset.test,
-                            start_index=row_index,
-                            limit=replay_count,
-                            delay=replay_delay,
-                        )
-                        if input_mode == "Live replay"
-                        else [event]
-                    )
-                    progress = st.progress(0.0) if input_mode == "Live replay" else None
-                    available = min(replay_count, test_rows - row_index)
-                    stage = "inference"
-                    for event in events:
-                        stage = "inference"
-                        analysis = analyze_raw_connection(
-                            event.record,
-                            runtime=runtime,
-                            source_ip=event.source_ip,
-                            provider=provider,
-                        )
-                        stage = "storage"
-                        ticket_id = persist_alert(store, event, analysis)
-                        st.session_state.last_analysis = analysis
-                        st.session_state.last_ticket_id = ticket_id
-                        st.session_state.last_event = {
-                            "id": event.event_id,
-                            "source": event.source,
-                            "source_ip": analysis.source_ip,
-                            "model": analysis.model_version,
+            try:
+                status = result_slot.status("Validating connection input", expanded=True)
+                event = None
+                if input_mode != "Live replay":
+                    source_ip = normalize_source_ip(source_ip)
+                if input_mode == "JSON record":
+                    record = json.loads(raw_json)
+                    if not isinstance(record, dict):
+                        raise ValueError("Connection JSON must be an object.")
+                    event = event_from_payload(
+                        {
+                            "connection": record,
+                            "source_ip": source_ip,
+                            "source": "dashboard-json",
+                            "event_id": f"dashboard-json-{uuid4()}",
                         }
-                        if input_mode == "Live replay":
-                            st.session_state.replay_rows.append(
-                                {
-                                    "Event": event.event_id,
-                                    "Source IP": event.source_ip,
-                                    "Class": analysis.predicted_class,
-                                    "Confidence": analysis.score.fused_confidence,
-                                    "Verdict": analysis.verdict,
-                                }
-                            )
-                            processed = len(st.session_state.replay_rows)
-                            progress.progress(
-                                processed / available,
-                                text=f"{processed}/{available} available events",
-                            )
-                            with feed_slot.container():
-                                show_replay_feed(st.session_state.replay_rows, replay_count)
-                            status.write(
-                                f"{event.event_id}: {analysis.predicted_class} / {analysis.verdict}"
-                            )
-                    label = (
-                        f"Replay complete: {len(st.session_state.replay_rows)} of {replay_count} requested"
+                    )
+                elif not 0 <= row_index < test_rows:
+                    raise IndexError("The selected row is outside the test dataset.")
+                elif input_mode == "Dataset row":
+                    event = ConnectionEvent(
+                        event_id=f"dashboard-row-{row_index}-{uuid4()}",
+                        observed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        source_ip=source_ip,
+                        source="dashboard-row",
+                        record=load_raw_test_row(str(dataset_paths.test), row_index),
+                    )
+                stage = "runtime"
+                # Streamlit leaves `expanded` out of a label-only update, and the browser
+                # then draws the box closed, hiding the replay's progress (C11).
+                status.update(label="Loading detection runtime", expanded=True)
+                runtime = get_runtime(
+                    str(dataset_paths.train), str(dataset_paths.test), active_model_path
+                )
+                status.write(f"Active model: {runtime.model_version}")
+                status.update(
+                    label=(
+                        "Replaying events"
                         if input_mode == "Live replay"
-                        else "Analysis complete"
+                        else "Analyzing connection"
+                    ),
+                    expanded=True,
+                )
+                events = (
+                    replay_events(
+                        runtime.dataset.test,
+                        start_index=row_index,
+                        limit=replay_count,
+                        delay=replay_delay,
                     )
-                    status.update(label=label, state="complete", expanded=False)
-                except Exception as exc:
-                    # Do not echo internal errors, connection payloads, or provider secrets.
-                    LOGGER.warning("triage_failed stage=%s type=%s", stage, type(exc).__name__)
-                    if stage == "input" and isinstance(exc, (ValueError, IndexError)):
-                        message = f"Invalid connection input: {exc}"
-                    elif stage == "inference" and isinstance(exc, ValueError):
-                        message = "Connection could not be scored. Required feature values must be scalar and finite."
-                    else:
-                        message = "Analysis could not complete. Check the local runtime or storage configuration."
-                    st.session_state.triage_error = message
-                    status.update(
-                        label="Replay failed" if input_mode == "Live replay" else "Analysis failed",
-                        state="error",
-                        expanded=True,
+                    if input_mode == "Live replay"
+                    else [event]
+                )
+                progress = status.progress(0.0) if input_mode == "Live replay" else None
+                available = min(replay_count, test_rows - row_index)
+                stage = "inference"
+                for event in events:
+                    stop_if_replaced()  # after any replay delay, before scoring
+                    stage = "inference"
+                    analysis = analyze_raw_connection(
+                        event.record,
+                        runtime=runtime,
+                        source_ip=event.source_ip,
+                        provider=provider,
                     )
+                    stage = "storage"
+                    ticket_id = persist_alert(store, event, analysis)
+                    request.record(event, analysis, ticket_id, available)
+                    if progress is not None:
+                        progress.progress(
+                            len(request.rows) / available,
+                            text=f"{len(request.rows)}/{available} available events",
+                        )
+                        with feed_slot.container():
+                            show_replay_feed(request.rows, replay_count)
+                        status.write(
+                            f"{event.event_id}: {analysis.predicted_class} / {analysis.verdict}"
+                        )
+            except Exception as exc:
+                # Do not echo internal errors, connection payloads, or provider secrets.
+                LOGGER.warning("triage_failed stage=%s type=%s", stage, type(exc).__name__)
+                if stage == "input" and isinstance(exc, (ValueError, IndexError)):
+                    request.error = f"Invalid connection input: {exc}"
+                elif stage == "inference" and isinstance(exc, ValueError):
+                    request.error = "Connection could not be scored. Required feature values must be scalar and finite."
+                else:
+                    request.error = "Analysis could not complete. Check the local runtime or storage configuration."
+            finally:
+                # StopException bypasses except Exception, including on a cold load.
+                # Do not call Streamlit before releasing the waiter.
+                if not request.complete and not request.error and not request.rows:
+                    request.error = "Scoring did not run. The request was interrupted. Try again."
+                request.done.set()
+            st.rerun()
 
-        if st.session_state.replay_rows:
+        if result and result.rows:
             with feed_slot.container():
-                show_replay_feed(st.session_state.replay_rows, st.session_state.replay_requested)
-        if st.session_state.triage_error:
-            st.error(
-                f"{st.session_state.triage_request_mode}: {st.session_state.triage_error}",
-                icon=":material/error:",
-            )
-            if st.session_state.replay_rows:
-                st.warning(
-                    f"Replay stopped after {len(st.session_state.replay_rows)} processed event(s). Already stored alert tickets are retained; remaining events were not processed."
-                )
-        if st.session_state.last_analysis is not None:
-            context = st.session_state.last_event
-            st.caption(
-                f"Last scored event: {context['id']} | {context['source']} | {context['source_ip']} | model {context['model']}"
-            )
-            show_analysis(st.session_state.last_analysis, st.session_state.last_ticket_id)
-        else:
-            st.html(
-                ui.empty_state(
-                    ui.ICON_SCAN,
-                    "No connection scored yet",
-                    "No current verdict, SHAP evidence or incident ticket is available.",
-                )
-            )
+                show_replay_feed(result.rows, result.requested)
+        with result_slot.container():
+            show_triage_result(result)
+        if result:
+            answered_operation = (triage_operation, result)
 
 elif view == "Review queue":
     queue_summary = store.summary()
@@ -1144,11 +1155,12 @@ else:
                 with st.container(
                     key="retrain_action", height="stretch", vertical_alignment="bottom"
                 ):
-                    retrain_clicked = st.button(
+                    retrain_clicked = st.session_state.get("retrain_model", False)
+                    st.button(
                         "Retrain Random Forest",
                         type="primary",
                         icon=":material/model_training:",
-                        disabled=not cohort_ready,
+                        disabled=not cohort_ready or training_busy or retrain_clicked,
                         width="stretch",
                         key="retrain_model",
                     )
@@ -1172,28 +1184,47 @@ else:
                     )
                 )
 
-        if retrain_clicked:
-            with st.status("Training a separate candidate", expanded=True) as status:
+        receipt = st.empty()
+        if training_busy:
+            wait_for_operation(training, receipt, "Training a separate candidate")
+        if retrain_clicked and cohort_ready:
+            attempt = Training(training_context)
+            if not training_operation.claim(attempt):
+                st.rerun()
+            try:
+                status = receipt.status("Training a separate candidate", expanded=True)
                 status.write(f"Loading {len(feedback_examples)} reviewed false-positive event(s)")
-                try:
-                    registry.create_candidate(
-                        database_path=Path(database_value),
-                        train_path=dataset_paths.train,
-                        test_path=dataset_paths.test,
-                        feedback_weight=feedback_weight,
-                    )
-                    status.update(
-                        label="Candidate saved; active model unchanged",
-                        state="complete",
-                        expanded=False,
-                    )
-                except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
-                    status.update(label="Candidate training failed", state="error", expanded=True)
-                    show_governance_failure(
-                        exc,
-                        "candidate_failed",
-                        "Candidate training could not complete. Check the eligible cohort, datasets and local storage.",
-                    )
+                stop_if_replaced()
+                manifest = registry.create_candidate(
+                    database_path=Path(result_database),
+                    train_path=dataset_paths.train,
+                    test_path=dataset_paths.test,
+                    feedback_weight=feedback_weight,
+                )
+                attempt.candidate_id = manifest["id"]
+                attempt.accepted = manifest["accepted"]
+            except Exception as exc:
+                attempt.error = governance_failure_message(
+                    exc,
+                    "candidate_failed",
+                    "Candidate training could not complete. Check the eligible cohort, datasets and local storage.",
+                )
+            finally:
+                if not attempt.candidate_id and not attempt.error:
+                    attempt.error = "Training did not run. The request was interrupted. Try again."
+                attempt.done.set()
+            st.rerun()
+
+        if training and not training.discarded and not training.shown:
+            with receipt.container():
+                if training.error:
+                    st.status("Candidate training failed", state="error", expanded=True)
+                    st.error(training.error)
+                else:
+                    st.status("Candidate saved; active model unchanged", state="complete")
+                    outcome = "Passed" if training.accepted else "Rejected"
+                    st.caption(f"Saved candidate: {training.candidate_id} | {outcome}")
+            answered_operation = (training_operation, training)
 
         candidates = [item for item in registry.candidates() if item["kind"] == "feedback"]
         st.session_state.last_retrain_report = None
@@ -1285,13 +1316,14 @@ else:
                         registry.rollback(
                             expected_generation=registry_state["generation"], actor=operator
                         )
-                    reset_triage_result()
                     st.rerun()
                 except (ValueError, OSError, sqlite3.Error) as exc:
-                    show_governance_failure(
-                        exc,
-                        "model_selection_failed",
-                        "Model selection could not change. Refresh and inspect the candidate/reference integrity.",
+                    st.error(
+                        governance_failure_message(
+                            exc,
+                            "model_selection_failed",
+                            "Model selection could not change. Refresh and inspect the candidate/reference integrity.",
+                        )
                     )
             with st.expander("Model selection history", icon=":material/history:"):
                 st.json(registry.history())
@@ -1365,4 +1397,4 @@ else:
             icon=":material/download:",
         )
 
-finish_reviews()
+finish_run()
