@@ -656,9 +656,12 @@ to the old one. A run now checks that it is still the current one before each sa
 the save itself, so the newest run decides about the second review. Codex also found that the
 counts did not say which review was refused; the messages now name it by the order sent.
 
-**Limit.** If the next change reaches the server before Streamlit has started on the press
-itself, Streamlit drops the press, and the app never learns of it. That did not happen in
-these runs.
+**Limit.** A press can be lost without a message if the next change reaches the server
+before the press's callback has captured the review: before the callback starts, or inside it,
+before the submission reaches session state. The app cannot see such a press. Once captured, a
+submission is kept across reruns and its save is attempted at most once, but a visible
+confirmation is not guaranteed for every press. It did not happen in these runs; the traced
+diagnostic below found both forms.
 
 Verification of the C11/C12 version, Windows, Python 3.12.14, Playwright 1.63.0 with its
 Chromium:
@@ -714,3 +717,21 @@ received two toast messages in 28 of those trials. That counts transport message
 not necessarily two visible toasts. Neither that run nor the deterministic tests
 establish why a confirmation was missed. Compare the specific ticket's row, the
 toast message and the rendered notification separately when reproducing it.
+
+**Traced diagnostic (18 December, on `f5f5fc3`).** A test-only hook logged, with times, the
+submit callback, the save and its ticket ID, each "Review saved" sent, the review being
+marked shown, and each run's start and end; the page side logged WebSocket messages carrying
+"Review saved" and each toast added to the page. 120 rapid presses, each followed by a switch
+to **All** after 30, 40 or 50 ms, with the full browser suite running alongside:
+
+| Outcome | Presses | What the trace showed |
+|---|---|---|
+| Stored and confirmed | 114 | A toast sent, received and added to the page for each |
+| Neither stored nor reported, before the callback | 2 | No callback entry |
+| Neither stored nor reported, inside the callback | 4 | The run stopped 2-23 ms after the callback had copied the draft, before the submission reached session state |
+
+These counts describe this diagnostic, not a reliability rate. The hook's log write inside the
+callback and the concurrent test run widened the window, and no person clicks two controls
+30-40 ms apart. With Codex's separate 151, 265 stored reviews in a row were confirmed. The six
+non-saves are the documented limit above, not the two earlier missing confirmations, which
+remain unexplained and open (C15).

@@ -1,13 +1,17 @@
-"""Reviews sent from the console: each stored at most once, and its result always reported.
+"""Reviews sent from the console: each saved at most once, and kept until its result is shown.
 
 Streamlit answers every widget change with a new script run. By default
 (``runner.fastReruns``) the new run does not wait for the current one, which stops at its
 next Streamlit call. That can fall between taking a review and saving it, or between saving
 it and saying so, and the analyst was then told nothing (C12).
 
-The console therefore keeps a submission in session state until a run that showed its
-result has finished. Whichever run reaches it first saves it; any later run gets the same
+The console therefore keeps a captured submission in session state until a run that showed
+its result has finished. Whichever run reaches it first saves it; any later run gets the same
 result. A different review sent in the meantime waits its turn instead of replacing it.
+
+A press can still be lost before it is captured: if the next change arrives before the
+submit callback has put the submission in session state, Streamlit stops that run and the
+press is gone without a message. Nothing here can see such a press.
 """
 
 from __future__ import annotations

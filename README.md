@@ -557,7 +557,7 @@ src/
   triage_assessor.py    advisory triage verdicts and their metrics (backtest only)
   retrain.py      analyst-feedback Random Forest update
   console_operation.py  session-local triage and retraining requests and outcomes
-  review_submission.py  one submitted review: stored at most once, always reported
+  review_submission.py  retains captured reviews across reruns; no duplicate saves per submission
   runtime.py      shared single-connection analysis runtime
   streaming.py    delayed replay plus Kafka consumer/publisher
   ui.py           analyst console design system: tokens, CSS, and render helpers
