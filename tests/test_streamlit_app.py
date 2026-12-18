@@ -351,7 +351,11 @@ def test_triage_status_stays_open_and_names_each_step(
     if mode == "Live replay":
         app.number_input(key="triage_replay_delay").set_value(0.0)
     _submit_triage(app)
-    assert updates == [("Loading detection runtime", True), (working, True), (complete, False)]
+    assert updates == [("Loading detection runtime", True), (working, True)]
+    # Completion is drawn once, from the saved result in the refresh run.
+    (finished,) = app.status
+    assert finished.label == complete and finished.state == "complete"
+    assert not finished.proto.expanded
 
 
 def test_triage_validation_error_is_not_an_app_exception(triage_runtime):
@@ -464,6 +468,39 @@ def test_database_change_clears_result_and_replay_feed(triage_runtime):
     _assert_clean(app, "database switch")
     assert app.session_state.last_analysis is None
     assert not app.session_state.replay_rows
+
+
+def test_switching_detector_discards_even_a_cleared_verdict(triage_runtime, monkeypatch):
+    from src.model_registry import ModelRegistry
+
+    monkeypatch.setattr(ModelRegistry, "active_path", lambda self: Path("other.joblib"))
+    app = _submit_triage(_run())
+    assert "NO TICKET GENERATED" in _html(app)
+    for model in ("Retrained", "Baseline"):
+        app.sidebar.segmented_control[0].set_value(model).run()
+        _assert_clean(app, model)
+        assert app.session_state.last_analysis is None
+        assert "No connection scored yet" in _html(app)
+    triage_runtime.scorer.assert_called_once()
+
+
+def test_unseen_rollback_discards_baseline_verdict_and_feed(triage_runtime, candidate_view):
+    """The selection changed even though the sidebar still says Baseline."""
+    candidate_view.state.update(active=candidate_view.candidate["id"], generation=1)
+    app = _run()
+    app.segmented_control(key="triage_input").set_value("Live replay").run()
+    app.number_input(key="triage_replay_delay").set_value(0.0)
+    _submit_triage(app)
+    assert len(app.session_state.replay_rows) == 3
+    app.segmented_control[0].set_value("Model").run()
+    # A rollback finished after its script was replaced: no post-write Streamlit calls.
+    candidate_view.rollback(expected_generation=1, actor="test")
+    app.segmented_control[0].set_value("Triage").run()
+    _assert_clean(app, "rollback")
+    assert "No connection scored yet" in _html(app)
+    assert not app.session_state.replay_rows
+    assert app.session_state.last_event is None
+    assert app.session_state.last_ticket_id is None
 
 
 def test_empty_test_dataset_halts_before_runtime_load(triage_runtime):
@@ -1360,7 +1397,12 @@ def test_feedback_slider_value_is_passed_to_retraining(
         parent_generation=0,
     )
     current = []
-    retrain = Mock(side_effect=lambda **kwargs: current.append(candidate))
+
+    def save(**kwargs):
+        current.append(candidate)
+        return candidate
+
+    retrain = Mock(side_effect=save)
     monkeypatch.setattr(ModelRegistry, "create_candidate", retrain)
     monkeypatch.setattr(ModelRegistry, "candidates", lambda self: current)
     monkeypatch.setattr(ModelRegistry, "report", lambda self, _id: asdict(report))
@@ -1647,6 +1689,72 @@ def test_candidate_tiles_follow_the_selection_not_the_latest_record(candidate_vi
     assert "SELECTED CANDIDATE" in _html(app)
     assert "version-0001" in _html(app)  # the VERSION tile shows the last 12 characters
     assert "ic-candidate" not in _html(app)  # not the newer "synthetic-candidate"
+
+
+def test_failed_training_can_retry_and_report_a_rejected_candidate_without_selecting_it(
+    candidate_view, isolated_review_store, monkeypatch
+):
+    from src.model_registry import ModelRegistry
+
+    isolated_review_store.review_snapshot.return_value = _consensus_rows(range(5))
+    saved = dict(candidate_view.candidate, id="b" * 32, accepted=False, reasons=["macro_f1"])
+    candidates = [candidate_view.candidate]
+    monkeypatch.setattr(ModelRegistry, "candidates", lambda self: candidates)
+    create = Mock(side_effect=[RuntimeError("private path"), saved])
+    monkeypatch.setattr(ModelRegistry, "create_candidate", create)
+    app = _candidate_app()
+    app.button(key="retrain_model").click().run()
+    assert "could not complete" in app.error[0].value
+    assert "private path" not in app.error[0].value
+    assert not app.button(key="retrain_model").disabled
+
+    # Stop between registration and the receipt. The next run must use the actual
+    # return value, not the selected candidate or the first record in the registry.
+    monkeypatch.setattr(st, "rerun", _stopped_once(st.rerun))
+    app.button(key="retrain_model").click().run()
+    candidates.append(saved)
+    app.run()
+    _assert_clean(app, "saved, rejected candidate")
+    assert not app.error
+    assert f"Saved candidate: {saved['id']} | Rejected" in [c.value for c in app.caption]
+    assert app.selectbox(key="candidate_selection").value == candidate_view.candidate["id"]
+    assert create.call_count == 2
+    candidate_view.promotion.assert_not_called()
+    candidate_view.rollback.assert_not_called()
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_training_receipt_survives_database_and_generation_change(
+    saved, candidate_view, isolated_review_store, monkeypatch
+):
+    from src.model_registry import ModelRegistry
+
+    isolated_review_store.review_snapshot.return_value = _consensus_rows(range(5))
+    train = Mock(return_value=candidate_view.candidate)
+    if not saved:
+        train.side_effect = GovernanceError(GovernanceReason.ACTIVE_MODEL_CHANGED, "private detail")
+    monkeypatch.setattr(ModelRegistry, "create_candidate", train)
+    app = _candidate_app()
+    original = app.sidebar.text_input[0].value
+    monkeypatch.setattr(st, "rerun", _stopped_once(st.rerun))
+    app.button(key="retrain_model").click().run()
+    candidate_view.state.update(generation=1)
+    app.sidebar.text_input[0].set_value("new.db").run()
+    _assert_clean(app, "interrupted training after context change")
+    assert f"Training review database: {Path(original).resolve()}" in [t.value for t in app.text]
+    if saved:
+        assert any(
+            s.label == "Candidate saved; model selection changed separately" for s in app.status
+        )
+        assert any(candidate_view.candidate["id"] in c.value for c in app.caption)
+    else:
+        assert "The active model changed during training" in app.error[0].value
+        assert "private detail" not in app.error[0].value
+    app.sidebar.text_input[0].set_value(original).run()
+    assert not any(t.value.startswith("Training review database:") for t in app.text)
+    assert not any(c.value.startswith("Saved candidate:") for c in app.caption)
+    assert not app.error
+    train.assert_called_once()
 
 
 def _plan(report):

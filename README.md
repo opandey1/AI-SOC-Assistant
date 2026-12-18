@@ -168,6 +168,15 @@ alone raises an alert. Submitted JSON is retained for correction, and partial
 replay failures preserve completed alert tickets. See the
 [implementation, browser evidence and commands](docs/triage_workflow_ui.md).
 
+Within one Streamlit session, Triage (including replay) and Retrain each accept
+one request at a time. Return to the workspace to see its progress or outcome.
+Leaving during a model load can stop scoring before it starts. Leaving during
+replay lets the current event finish and keeps the completed feed and tickets,
+without starting another event. Changing the review database, detector or
+registry generation clears the previous verdict. Training reports the saved
+candidate ID and evaluation result separately from the selected report.
+This guard does not coordinate separate tabs or survive a session restart.
+
 The Review queue uses captioned native disposition cards and family-coloured
 correction pills. Reviews require an explicit disposition and a nonblank analyst
 name; only false-positive corrections feed retraining. Names remain free-text
@@ -547,6 +556,7 @@ src/
   queue_health.py read-only review-queue counts and aging
   triage_assessor.py    advisory triage verdicts and their metrics (backtest only)
   retrain.py      analyst-feedback Random Forest update
+  console_operation.py  session-local triage and retraining requests and outcomes
   review_submission.py  one submitted review: stored at most once, always reported
   runtime.py      shared single-connection analysis runtime
   streaming.py    delayed replay plus Kafka consumer/publisher

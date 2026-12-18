@@ -26,6 +26,7 @@ from browser_tests.test_console import (
     select_ticket,
     settled,
 )
+from src.feedback import FeedbackStore
 from src.model_registry import ModelRegistry
 
 pytestmark = [pytest.mark.step_log, pytest.mark.parametrize("width", [1440])]
@@ -33,6 +34,8 @@ pytestmark = [pytest.mark.step_log, pytest.mark.parametrize("width", [1440])]
 ANALYST = "browser-regression-analyst"
 SAVE = '.st-key-review_detail [data-testid="stFormSubmitButton"] button'
 REVIEW_STATE = ".st-key-review_state"
+ANALYZE = ".st-key-triage_submit button"
+RETRAIN = ".st-key-retrain_model button"
 
 
 @contextmanager
@@ -54,8 +57,12 @@ def reaches(console, step):
 
     before = steps_taken(console.workspace, step)
     yield
+    wait_until(console, lambda: steps_taken(console.workspace, step) > before, step)
+
+
+def wait_until(console, condition, step):
     deadline = time.monotonic() + 30
-    while steps_taken(console.workspace, step) == before:
+    while not condition():
         assert time.monotonic() < deadline, f"the console did not reach {step!r} again"
         console.page.wait_for_timeout(20)
 
@@ -70,6 +77,204 @@ def empty_registry(console):
 
 def status_box(page, label):
     return page.get_by_test_id("stExpander").filter(has=page.get_by_text(label, exact=True))
+
+
+@contextmanager
+def held_call(console, step, number=1):
+    hold = console.workspace.root / f"hold-{step}-{number}"
+    hold.touch()
+    try:
+        yield
+    finally:
+        hold.unlink()
+
+
+def workspace(page, name):
+    select(page, name)
+    heading = {"Model": "Model operations", "Triage": "Connection triage"}
+    expect(page.get_by_role("heading", name=heading[name], exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize("early_return", [True, False])
+def test_analysis_survives_leaving_during_ticket_write(console, early_return):
+    page = console.page
+    with locked(console.workspace.database, "IMMEDIATE"):
+        with reaches(console, "ticket"):
+            page.locator(ANALYZE).click()
+        expect(page.locator(ANALYZE)).to_be_disabled()
+        workspace(page, "Model")
+        idle(page)
+        if early_return:
+            workspace(page, "Triage")
+            expect(status_box(page, "Finishing the previous triage request")).to_be_visible()
+            expect(page.locator(ANALYZE)).to_be_disabled()
+            # A return must not trap the user in the wait.
+            workspace(page, "Model")
+            idle(page)
+            workspace(page, "Triage")
+            expect(page.locator(ANALYZE)).to_be_disabled()
+    if not early_return:
+        wait_until(console, lambda: rows(console, "SELECT id FROM tickets"), "stored ticket")
+        workspace(page, "Triage")
+    expect(page.get_by_text("STORED AS TICKET #1", exact=True)).to_be_visible()
+    expect(page.locator(".soc-verdict")).to_contain_text("REQUIRES ANALYST VALIDATION")
+    expect(page.locator(ANALYZE)).to_be_enabled()
+    idle(page)
+    assert steps_taken(console.workspace, "scoring") == 1
+    assert rows(console, "SELECT id FROM tickets") == [(1,)]
+
+
+@pytest.mark.parametrize("when", ["before-disable", "during-write"])
+def test_double_click_analyze_then_an_intentional_repeat(console, when):
+    page = console.page
+    if when == "before-disable":
+        # Block both startup reads. Unlike dblclick on the running page, both
+        # presses reach the server before either run can disable the button.
+        with locked(empty_registry(console), "EXCLUSIVE"):
+            for _ in range(2):
+                with reaches(console, "run"):
+                    page.locator(ANALYZE).click()
+    else:
+        with locked(console.workspace.database, "IMMEDIATE"):
+            with reaches(console, "ticket"):
+                page.locator(ANALYZE).dblclick(delay=150)
+            expect(page.locator(ANALYZE)).to_be_disabled()
+    expect(page.get_by_text("STORED AS TICKET #1", exact=True)).to_be_visible()
+    idle(page)
+    assert steps_taken(console.workspace, "scoring") == 1
+    analyze(page, alert=True)
+    assert rows(console, "SELECT COUNT(DISTINCT event_id) FROM tickets") == [(2,)]
+
+
+def test_database_switch_during_analysis_never_moves_or_restores_the_ticket(console):
+    page = console.page
+    original = console.workspace.database
+    other = original.with_name("second.db")
+    path = page.get_by_role("textbox", name="Review database", exact=True)
+    with locked(original, "IMMEDIATE"):
+        with reaches(console, "ticket"):
+            page.locator(ANALYZE).click()
+        path.fill(str(other))
+        path.press("Enter")
+        expect(status_box(page, "Finishing the previous triage request")).to_be_visible()
+        expect(page.locator(ANALYZE)).to_be_disabled()
+    expect(page.locator(ANALYZE)).to_be_enabled()
+    idle(page)
+    assert rows(console, "SELECT id FROM tickets") == [(1,)]
+    with sqlite3.connect(other.as_uri() + "?mode=ro", uri=True) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM tickets").fetchone() == (0,)
+    expect(page.locator(".soc-verdict")).to_have_count(0)
+    with reaches(console, "run"):
+        path.fill(str(original))
+        path.press("Enter")
+    idle(page)
+    expect(page.locator(".soc-verdict")).to_have_count(0)
+
+
+@pytest.mark.parametrize("step", ["loading", "scoring"])
+def test_leave_during_cold_load_or_cleared_connection(console, step):
+    page = console.page
+    page.get_by_role("spinbutton", name="Test row", exact=True).fill("2")
+    with held_call(console, step):
+        with reaches(console, step):
+            page.locator(ANALYZE).click()
+        workspace(page, "Model")
+        idle(page)
+    workspace(page, "Triage")
+    expect(page.locator(ANALYZE)).to_be_enabled()
+    idle(page)
+    if step == "loading":
+        expect(page.get_by_text("Scoring did not run", exact=False)).to_be_visible()
+        assert steps_taken(console.workspace, "scoring") == 0
+        page.get_by_role("spinbutton", name="Test row", exact=True).fill("2")
+        analyze(page, alert=False)
+    expect(page.locator(".soc-verdict")).to_contain_text("NO TICKET GENERATED")
+    assert steps_taken(console.workspace, "scoring") == 1
+    assert rows(console, "SELECT id FROM tickets") == []
+
+
+def test_leaving_mid_replay_counts_the_current_ticket_and_stops(console):
+    page = console.page
+    select(page, "Live replay")
+    page.get_by_role("spinbutton", name="Events", exact=True).fill("3")
+    page.get_by_role("spinbutton", name="Interval (seconds)", exact=True).fill("0")
+    with held_call(console, "scoring", 2):
+        page.locator(ANALYZE).click()
+        wait_until(console, lambda: steps_taken(console.workspace, "scoring") == 2, "second event")
+        workspace(page, "Model")
+        idle(page)
+    workspace(page, "Triage")
+    expect(page.get_by_text("Replay stopped after 2", exact=False)).to_be_visible()
+    expect(page.get_by_text("2 processed / 3 requested", exact=False)).to_be_visible()
+    expect(page.get_by_text("STORED AS TICKET #2", exact=True)).to_be_visible()
+    assert steps_taken(console.workspace, "scoring") == 2
+    assert rows(console, "SELECT id FROM tickets ORDER BY id") == [(1,), (2,)]
+
+
+@pytest.mark.candidate_evaluation
+@pytest.mark.parametrize("action", ["return-before", "return-after", "double-click", "change-db"])
+def test_one_candidate_during_registration(console, action):
+    page = console.page
+    store = FeedbackStore(console.workspace.database)
+    for ticket in range(1, 6):
+        analyze(page, alert=True)
+        for reviewer in ("first", "second"):
+            store.record_review(
+                ticket, disposition="false_positive", corrected_class="dos", reviewed_by=reviewer
+            )
+    database = empty_registry(console)
+    registry = ModelRegistry(database.parent)
+    workspace(page, "Model")
+    expect(page.locator(RETRAIN)).to_be_enabled()
+    idle(page)
+    with locked(database, "IMMEDIATE"):
+        if action == "double-click":
+            page.locator(RETRAIN).dblclick(delay=150)
+        else:
+            page.locator(RETRAIN).click()
+        # The immutable bundle is on disk, but registration cannot have committed.
+        wait_until(console, lambda: any(database.parent.glob("[0-9a-f]*/manifest.json")), "bundle")
+        assert not registry.candidates()
+        expect(page.locator(RETRAIN)).to_be_disabled()
+        if action == "change-db":
+            path = page.get_by_role("textbox", name="Review database", exact=True)
+            path.fill(str(console.workspace.database.with_name("other.db")))
+            path.press("Enter")
+            expect(
+                page.get_by_text("No consensus-approved cohort yet", exact=False)
+            ).to_be_visible()
+        elif action != "double-click":
+            workspace(page, "Triage")
+            idle(page)
+        if action == "return-before":
+            workspace(page, "Model")
+            expect(status_box(page, "Training a separate candidate")).to_be_visible()
+            expect(page.locator(RETRAIN)).to_be_disabled()
+    if action == "return-after":
+        wait_until(console, registry.candidates, "registration")
+        workspace(page, "Model")
+    expect(page.get_by_text("Candidate saved; active model unchanged", exact=True)).to_be_visible()
+    if action == "change-db":
+        expect(page.locator(RETRAIN)).to_be_disabled()
+        expect(
+            page.get_by_text(f"Training review database: {console.workspace.database}", exact=True)
+        ).to_be_visible()
+    else:
+        expect(page.locator(RETRAIN)).to_be_enabled()
+    idle(page)
+    assert steps_taken(console.workspace, "training") == 1
+    (candidate,) = registry.candidates()
+    assert candidate["accepted"]
+    receipt = f"Saved candidate: {candidate['id']} | Passed"
+    expect(page.get_by_text(receipt, exact=True)).to_be_visible()
+    if action == "change-db":
+        path.fill(str(console.workspace.database))
+        path.press("Enter")
+        expect(page.locator(RETRAIN)).to_be_enabled()
+        idle(page)
+        expect(page.get_by_text(receipt, exact=True)).to_have_count(0)
+    assert registry.state() == {"active": None, "previous": None, "generation": 0}
+    assert not registry.history()
 
 
 def open_queue(page, state):
@@ -126,6 +331,8 @@ def test_status_box_is_open_while_triage_runs(console):
     working = status_box(page, "Replaying events")
     expect(working.get_by_text("1/2 available events", exact=True).first).to_be_visible()
     expect(working.get_by_text("nsl-kdd-000000: dos / alert", exact=True)).to_be_visible()
+    expect(page.locator(".soc-verdict")).to_have_count(0)
+    expect(page.get_by_text("STORED AS TICKET #1", exact=True)).to_have_count(0)
     console.screenshot("replay-running")
     expect(page.get_by_text("Replay complete: 2 of 2 requested", exact=True)).to_be_visible()
 
@@ -176,6 +383,24 @@ def test_a_review_is_stored_once_and_reported_when_the_analyst_moves_on(console)
     expect(toast(page)).to_be_visible()
     expect(page.get_by_text("Review not saved", exact=False)).to_have_count(0)
     assert reviewed_tickets(console) == [2, 1]
+
+
+def test_filter_change_during_save_confirms_the_stored_review(console):
+    page = console.page
+    analyze(page, alert=True)
+    open_queue(page, "Unreviewed")
+    draft_review(page, ticket=1)
+    expect(page.get_by_test_id("stToast")).to_have_count(0)
+    with locked(console.workspace.database, "IMMEDIATE"):
+        with reaches(console, "saving"):
+            page.locator(SAVE).click()
+        with reaches(console, "run"):
+            select(page, "All", scope=page.locator(REVIEW_STATE))
+    expect(toast(page)).to_be_visible()
+    expect(page.locator('[class*="st-key-review_queue_table_"][class*="_all_"]')).to_be_visible()
+    idle(page)
+    assert reviewed_tickets(console) == [1]
+    assert steps_taken(console.workspace, "saving") == 1
 
 
 def test_a_second_press_on_the_same_draft_stores_nothing_more(console):
