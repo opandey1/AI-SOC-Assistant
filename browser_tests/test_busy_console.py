@@ -124,12 +124,21 @@ def test_analysis_survives_leaving_during_ticket_write(console, early_return):
     assert rows(console, "SELECT id FROM tickets") == [(1,)]
 
 
-def test_double_click_analyze_then_an_intentional_repeat(console):
+@pytest.mark.parametrize("when", ["before-disable", "during-write"])
+def test_double_click_analyze_then_an_intentional_repeat(console, when):
     page = console.page
-    with locked(console.workspace.database, "IMMEDIATE"):
-        with reaches(console, "ticket"):
-            page.locator(ANALYZE).dblclick(delay=150)
-        expect(page.locator(ANALYZE)).to_be_disabled()
+    if when == "before-disable":
+        # Block both startup reads. Unlike dblclick on the running page, both
+        # presses reach the server before either run can disable the button.
+        with locked(empty_registry(console), "EXCLUSIVE"):
+            for _ in range(2):
+                with reaches(console, "run"):
+                    page.locator(ANALYZE).click()
+    else:
+        with locked(console.workspace.database, "IMMEDIATE"):
+            with reaches(console, "ticket"):
+                page.locator(ANALYZE).dblclick(delay=150)
+            expect(page.locator(ANALYZE)).to_be_disabled()
     expect(page.get_by_text("STORED AS TICKET #1", exact=True)).to_be_visible()
     idle(page)
     assert steps_taken(console.workspace, "scoring") == 1
@@ -203,7 +212,7 @@ def test_leaving_mid_replay_counts_the_current_ticket_and_stops(console):
 
 
 @pytest.mark.candidate_evaluation
-@pytest.mark.parametrize("action", ["return-before", "return-after", "double-click"])
+@pytest.mark.parametrize("action", ["return-before", "return-after", "double-click", "change-db"])
 def test_one_candidate_during_registration(console, action):
     page = console.page
     store = FeedbackStore(console.workspace.database)
@@ -227,7 +236,14 @@ def test_one_candidate_during_registration(console, action):
         wait_until(console, lambda: any(database.parent.glob("[0-9a-f]*/manifest.json")), "bundle")
         assert not registry.candidates()
         expect(page.locator(RETRAIN)).to_be_disabled()
-        if action != "double-click":
+        if action == "change-db":
+            path = page.get_by_role("textbox", name="Review database", exact=True)
+            path.fill(str(console.workspace.database.with_name("other.db")))
+            path.press("Enter")
+            expect(
+                page.get_by_text("No consensus-approved cohort yet", exact=False)
+            ).to_be_visible()
+        elif action != "double-click":
             workspace(page, "Triage")
             idle(page)
         if action == "return-before":
@@ -238,13 +254,25 @@ def test_one_candidate_during_registration(console, action):
         wait_until(console, registry.candidates, "registration")
         workspace(page, "Model")
     expect(page.get_by_text("Candidate saved; active model unchanged", exact=True)).to_be_visible()
-    expect(page.locator(RETRAIN)).to_be_enabled()
+    if action == "change-db":
+        expect(page.locator(RETRAIN)).to_be_disabled()
+        expect(
+            page.get_by_text(f"Training review database: {console.workspace.database}", exact=True)
+        ).to_be_visible()
+    else:
+        expect(page.locator(RETRAIN)).to_be_enabled()
     idle(page)
     assert steps_taken(console.workspace, "training") == 1
     (candidate,) = registry.candidates()
     assert candidate["accepted"]
     receipt = f"Saved candidate: {candidate['id']} | Passed"
     expect(page.get_by_text(receipt, exact=True)).to_be_visible()
+    if action == "change-db":
+        path.fill(str(console.workspace.database))
+        path.press("Enter")
+        expect(page.locator(RETRAIN)).to_be_enabled()
+        idle(page)
+        expect(page.get_by_text(receipt, exact=True)).to_have_count(0)
     assert registry.state() == {"active": None, "previous": None, "generation": 0}
     assert not registry.history()
 
@@ -355,6 +383,24 @@ def test_a_review_is_stored_once_and_reported_when_the_analyst_moves_on(console)
     expect(toast(page)).to_be_visible()
     expect(page.get_by_text("Review not saved", exact=False)).to_have_count(0)
     assert reviewed_tickets(console) == [2, 1]
+
+
+def test_filter_change_during_save_confirms_the_stored_review(console):
+    page = console.page
+    analyze(page, alert=True)
+    open_queue(page, "Unreviewed")
+    draft_review(page, ticket=1)
+    expect(page.get_by_test_id("stToast")).to_have_count(0)
+    with locked(console.workspace.database, "IMMEDIATE"):
+        with reaches(console, "saving"):
+            page.locator(SAVE).click()
+        with reaches(console, "run"):
+            select(page, "All", scope=page.locator(REVIEW_STATE))
+    expect(toast(page)).to_be_visible()
+    expect(page.locator('[class*="st-key-review_queue_table_"][class*="_all_"]')).to_be_visible()
+    idle(page)
+    assert reviewed_tickets(console) == [1]
+    assert steps_taken(console.workspace, "saving") == 1
 
 
 def test_a_second_press_on_the_same_draft_stores_nothing_more(console):

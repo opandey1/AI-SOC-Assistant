@@ -19,11 +19,15 @@ datasets, a running user server, cloud credentials or a saved model artifact.
 
 ## Coverage of the Browser Suite
 
+**18 December 2026:** 49 collected Chromium cases, including the
+[21 busy-console cases](#a-busy-console---17-december-2026). The counts below
+record the suite at each earlier milestone.
+
 **16 parameterized console cases**: four workflows at four widths, each with a fresh
 app, database and browser context. The startup follow-up below adds three separate
 readiness-only cases on controlled HTML, bringing the browser suite to **19 cases**.
 The candidate-governance follow-up below adds four real lifecycle workflows,
-bringing the current suite to **23 cases** (20 console and three readiness-only).
+bringing that suite to **23 cases** (20 console and three readiness-only).
 
 1. **Triage / JSON:** initial icon, dataset clear with no ticket, malformed/non-object/
    missing-field JSON, finite-value validation, normal and DoS JSON, RF-labelled SHAP,
@@ -579,13 +583,14 @@ that no earlier test could see, because each test waited for the app to finish.
   that save and reports the same result. A different review sent in the meantime is kept
   as well, and saved after it.
 
-**New module** `test_busy_console.py`: eight cases at 1440 px, because neither fault depends
-on width. Another connection holds a database while the test makes both changes. The
+**Current module:** `test_busy_console.py` has **21 cases at 1440 px**: the original
+eight below, ten for C14, and three review follow-ups. These are ordering checks,
+not layout checks. Another connection holds a database while the test makes both changes. The
 console logs when a run starts and when it begins to save a review, and the lock is released
 only once it has received both. The log comes from `step_log.py`, which Python loads from the
 temporary workspace as `sitecustomize.py`; the app's own files stay unmodified.
 
-The cases contain no fixed waits, but they are not independent of speed: both changes must
+The original eight cases contain no fixed waits, but they are not independent of speed: both changes must
 arrive within the 10 seconds that the app waits for a lock, and the replay's first event must
 be drawn within its 5-second interval.
 
@@ -655,7 +660,7 @@ counts did not say which review was refused; the messages now name it by the ord
 itself, Streamlit drops the press, and the app never learns of it. That did not happen in
 these runs.
 
-Verification of the final version, Windows, Python 3.12.14, Playwright 1.63.0 with its
+Verification of the C11/C12 version, Windows, Python 3.12.14, Playwright 1.63.0 with its
 Chromium:
 
 - The full suite passed: **36 cases** (28 plus the eight new ones), 0 failures, in 6 min 59 s.
@@ -667,3 +672,45 @@ Chromium:
 - The "After" figures above were measured again on the final version: 130 of 130 told, none
   stored twice.
 - The unit suite passed with 88.81% coverage (1,004 cases collected).
+
+### C14: leaving during analysis or training (18 December 2026)
+
+Each workflow has one session-local operation. The owner publishes the result before
+the next Streamlit call and releases waiters even if the script is stopped. On return,
+the app waits in interruptible steps. A further press is admitted after the outcome
+has been shown, not after a fixed delay. This does not coordinate different sessions.
+
+The next ten cases use real SQLite writes and synthetic connections. Where there is
+no write to hold, the test-only step logger pauses a specified call to runtime loading
+or scoring. It times out after 30 seconds; the database lock timeout is still 10 seconds.
+
+| Cases | Action | Required outcome |
+|---|---|---|
+| 9-10 | Leave during ticket storage; return before or after release | One score, one ticket and the matching verdict. A waiting analyst can leave again. |
+| 11 | Double-click Analyze during storage, then deliberately repeat | One score for the pair, then a new event ID and ticket. |
+| 12 | Change the review DB during a ticket write | Only the original DB receives a ticket. Switching back does not resurrect the verdict. |
+| 13-14 | Leave during a cold load or a cleared connection's inference | Explicit interruption and a working retry, or the completed cleared verdict; neither creates a ticket. |
+| 15 | Leave while the second of three replay events is being scored | Two tickets, two feed rows, the second verdict and a partial-stop message. No third inference. |
+| 16-18 | Return before or after registration, or double-click Retrain | One registered candidate. The receipt names its ID and evaluation result; no promotion or history change. |
+
+The three review follow-ups cover two Analyze presses received **before** the
+button can be disabled, switching databases while candidate registration is held,
+and switching to **All** during a review write. The last case checks the toast and
+the stored ticket ID, not just the number of reviews. The held-write checks do not
+prove delivery for every sub-second click interval. AppTests also cover a failed
+training receipt after a context change, a rejected candidate distinct from the
+selected report, and clearing a verdict after an unseen rollback.
+
+**Open timing question (C12).** On `176608c` the reviewer observed two stored
+reviews without a visible confirmation within 1.5 seconds when switching to
+**All**. The 130/130 figure above belongs to the earlier C12 build. On the C14
+follow-up, repeating that timing plan with a browser message observer gave 61
+distinct stored reviews, all confirmed, and 68 explicit refusals. One switch to
+Triage at 2 ms produced neither a stored review nor a message, even after 3.5 s.
+This is not a stored-but-unconfirmed review. In a separate diagnostic with
+pre-seeded synthetic tickets (no Analyze runs), all 90 switches
+at 30/40/50 ms produced one stored review and a visible confirmation. Chromium
+received two toast messages in 28 of those trials. That counts transport messages,
+not necessarily two visible toasts. Neither that run nor the deterministic tests
+establish why a confirmation was missed. Compare the specific ticket's row, the
+toast message and the rendered notification separately when reproducing it.

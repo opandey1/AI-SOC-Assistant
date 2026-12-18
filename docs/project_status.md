@@ -11,7 +11,7 @@ snapshot; earlier task-level evidence stays in the task records linked at the en
 | Unit/AppTest tests | 355 passed: 84.13% in a clean export (Linux, Python 3.10.12) and 84.24% locally (Windows, Python 3.12.14), both on 25 November; 70% floor enforced | 2,753 runtime statements. Statement coverage is not semantic completeness. 924 dependency warnings remain. |
 | Lint and dependency consistency | Black (47 files), flake8 and `pip check` pass | Same clean-export run. |
 | GitHub Actions | PRs #4–#7 merged by the owner on 25–26 November. All jobs green after PR #5 (owner-confirmed) and on PR #6 [run 45666223921](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45666223921) and PR #7 [run 45676311393](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45676311393) (Codex read the logs; PR #7's Chromium job reported 23 passed) | Two Chromium failures were diagnosed from CI logs and fixed: font serving after PR #4 merged (fixed in PR #5), and a download-triggered rerun on PR #6's own run (fixed before merge). |
-| Browser suite | 27 Chromium cases: 20 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, plus 3 readiness checks; blocking CI job | Last full local run: all 27 passed on 11 December with the locked packages (Windows, Python 3.12.14, Playwright's Chromium 153). Synthetic fixtures, not a quality benchmark. |
+| Browser suite | 49 collected Chromium cases: 20 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, 3 readiness checks, 1 contrast case and 21 busy-console cases; blocking CI job | [Dated verification and C14 scope](browser_testing.md#a-busy-console---17-december-2026). Synthetic fixtures, not a quality benchmark. |
 | Real-data candidate check | Two governed candidates trained on KDDTrain+ and evaluated on KDDTest+ on 25 November; both rejected | Each added five correct corrections whose own predictions stayed the same. Each lowered accuracy and some class recalls while raising macro F1, so the zero-tolerance check rejected both. See [real-data review evidence](candidate_governance.md#real-data-review-evidence). Open under E3. |
 | Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). `requirements.txt` locks every runtime package for local installs, CI and Docker, generated from the direct pins in `requirements.in`; `scripts/check_environment.py` compares an installation with it | E9, merged in PR #27 on 11 December; every job passed on `main` afterwards ([run 48819044703](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48819044703)), including the first Linux installs of the lock and the comparison inside the Docker image. Linux versions are those of the green 9 December run, except `orjson` and the two packages that required it (see Next Work 4). Windows was checked locally on Python 3.12; macOS is resolved, not tested. Versions are locked, not file hashes. The test and browser tools have locks of their own (E13, merged in PR #30 on 12 December; every job passed on `main`, [run 48990425621](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48990425621)). Since PR #31 (E14, merged 12 December; every job passed on `main`, [run 49003846451](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/49003846451)), CI checks each tool install against the runtime lock and that tool's lock together, and the console names an unsupported or mismatched Python. |
 | Dependency advisories | `pip-audit` 2.7.3 `--strict` on 12 December, reading the runtime lock and the tool locks: none | Until the lock, the audit resolved `requirements.txt` itself and never reported `packaging`; it now fails if any locked package is left out. On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
@@ -96,8 +96,8 @@ included in its commits.
   Streamlit leaves `expanded` out of a label-only update, and the browser then drew the box
   closed. Once the runtime has loaded, the label now says "Analyzing connection" or
   "Replaying events" instead of "Loading detection runtime".
-- **C12 - Submitted reviews:** each review is stored at most once, in the order they were
-  sent, and the analyst is told what became of it. Streamlit stops a run when another change
+- **C12 - Submitted reviews:** the console saves submitted reviews in order and retains
+  outcomes across interrupted runs. Streamlit stops a run when another change
   arrives, and a review that the stopped run had taken was lost, or stored without a
   confirmation. A submission now outlives its run (`src/review_submission.py`), and a later
   run waits for a save that is still being written. A different review sent in the meantime
@@ -105,11 +105,20 @@ included in its commits.
   the analyst has left the queue before its save began. A double-click stored two reviews
   under the All filter; it now stores one. A review sent as the console stops, for its
   dataset, registry or database, is reported as not saved, even if that message is
-  interrupted. See
+  interrupted. A timing question remains open: the C14 review found intermittent
+  missing confirmations when switching to All immediately after saving. See
   [browser_testing.md](browser_testing.md#a-busy-console---17-december-2026).
 - **C13 - Missing dataset:** the console's message no longer mentions `--train` and
   `--test`, which only the command-line tools have. `src/ingest.py` is unchanged, because
   its hash is part of the E3 recipe.
+- **C14 - Interrupted analysis and training:** Triage (including replay) and Retrain
+  each admit one operation at a time per Streamlit session. Returning shows progress
+  or the outcome. An interrupted cold load reports that scoring did not run; a replay
+  finishes the current event and retains the partial feed. A different database,
+  detector or registry generation invalidates a verdict. A training receipt instead
+  reports the original success or failure once, naming the source database if it
+  differs. Training does not promote the candidate. No cross-tab or restart guarantee.
+  See [busy-console tests](browser_testing.md#a-busy-console---17-december-2026).
 - **D1 - JSON browser verification:** real normal/alert submissions, invalid input,
   rendered SHAP evidence and ticket download checked against an isolated database.
 - **D2 - Narrow viewports, sampled core paths:** all three workspaces have four-width
