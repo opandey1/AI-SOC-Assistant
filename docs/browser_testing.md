@@ -631,7 +631,8 @@ the old app also left out the confirmation at 40-80 ms (10 of 12).
 
 A first version of the fix counted a result as shown once it had been sent, and missed 1 of
 88: a newer run had replaced that one before the browser drew the message. The result now
-counts only when the run that showed it has finished.
+counts as shown only when the run that issued it has finished. The browser does not
+acknowledge it, so this does not prove that the message was displayed.
 
 **Found in review.** That version still kept only the latest submission. Codex sent a second,
 different review while the first was unanswered. The same steps in Chromium, before and after:
@@ -659,9 +660,10 @@ counts did not say which review was refused; the messages now name it by the ord
 **Limit.** A press can be lost without a message if the next change reaches the server
 before the press's callback has captured the review: before the callback starts, or inside it,
 before the submission reaches session state. The app cannot see such a press. Once captured, a
-submission is kept across reruns and its save is attempted at most once, but a visible
-confirmation is not guaranteed for every press. It did not happen in these runs; the traced
-diagnostic below found both forms.
+submission is kept until a run finishes issuing its result, and its save is attempted at most
+once. `finish_run` then marks it shown without any acknowledgement from the browser, so a
+visible confirmation is not guaranteed for every press. No press was lost this way in these
+runs; the traced diagnostic below found both forms.
 
 Verification of the C11/C12 version, Windows, Python 3.12.14, Playwright 1.63.0 with its
 Chromium:
@@ -730,8 +732,8 @@ to **All** after 30, 40 or 50 ms, with the full browser suite running alongside:
 | Neither stored nor reported, before the callback | 2 | No callback entry |
 | Neither stored nor reported, inside the callback | 4 | The run stopped 2-23 ms after the callback had copied the draft, before the submission reached session state |
 
-These counts describe this diagnostic, not a reliability rate. The hook's log write inside the
-callback and the concurrent test run widened the window, and no person clicks two controls
-30-40 ms apart. With Codex's separate 151, 265 stored reviews in a row were confirmed. The six
-non-saves are the documented limit above, not the two earlier missing confirmations, which
-remain unexplained and open (C15).
+These counts describe this diagnostic, not a reliability rate. The hook wrote a log line inside
+the callback and the full browser suite ran alongside; the diagnostic did not measure whether
+either changed the outcome. With Codex's separate 151, 265 stored reviews in a row were
+confirmed. The six non-saves are the documented limit above, not the two earlier missing
+confirmations, which remain unexplained and open (C15).
