@@ -7,9 +7,10 @@ workspace. They illustrate the workflow; they are not measured results.
 - **Data.** 311 synthetic training rows and 52 synthetic test rows in the NSL-KDD format, not
   the NSL-KDD files. Source addresses come from the 192.0.2.0/24 documentation range, and the
   analysts are `analyst-a` and `analyst-b`.
-- **Staged.** The second analyst's agreeing labels were written directly to the review store,
-  on ticket #17 and twice on each of tickets #12-#16, so that six tickets reach consensus.
-  The queue-health ages come from ticket and review times moved into the last six hours, with
+- **Staged.** The console saved analyst-a's review of ticket #17. The capture script wrote
+  analyst-b's agreeing review of #17 directly to the review store, plus one review from each
+  analyst on each of tickets #12-#16, so all six tickets had two distinct reviewers. The
+  queue-health ages come from ticket and review times moved into the last six hours, with
   ticket #5 marked as needing investigation.
 - **Candidate figures.** Candidate `9994a673`'s 95.05% macro F1 (+6.49 pp over the baseline),
   and the 6 of 6 corrected rows it classifies as corrected (the baseline: 0 of 6), are
