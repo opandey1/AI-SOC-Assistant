@@ -1,0 +1,93 @@
+{
+  "description": "One real run of the command-line pipeline, the source of docs/demo.gif, docs/demo.svg and docs/ticket_preview.png. Regenerate with scripts/generate_readme_assets.py --refresh.",
+  "command": "python -m src.pipeline --no-llm --no-store",
+  "commit": "b44ec1e",
+  "datasets": {
+    "data/KDDTrain+.txt": {
+      "sha256": "1b86d2f957b33082081bba410fe129b475efebcc13c9014c3f447c8271aadf95",
+      "rows": 125973
+    },
+    "data/KDDTest+.txt": {
+      "sha256": "fa46b0935342616aa83b7c2578db355b6a7aaabbc492248172c7a1e8b7ab8f84",
+      "rows": 22544
+    }
+  },
+  "selected_test_row": 0,
+  "source_ip": "192.168.1.47",
+  "timestamp": "2026-12-19T07:01:22.487644+00:00",
+  "evidence": {
+    "predicted_class": "dos",
+    "rf_confidence": 1.0,
+    "top_shap_drivers": [
+      {
+        "feature": "dst_host_rerror_rate",
+        "true_value": 1.0,
+        "shap_value": 0.07733701488846843,
+        "direction": "supports the predicted class"
+      },
+      {
+        "feature": "count",
+        "true_value": 229.0,
+        "shap_value": 0.06278071437148429,
+        "direction": "supports the predicted class"
+      },
+      {
+        "feature": "dst_host_diff_srv_rate",
+        "true_value": 0.06,
+        "shap_value": 0.056496432369308625,
+        "direction": "supports the predicted class"
+      },
+      {
+        "feature": "flag_SF",
+        "true_value": 0.0,
+        "shap_value": 0.055935532964151075,
+        "direction": "supports the predicted class"
+      },
+      {
+        "feature": "src_bytes",
+        "true_value": 0.0,
+        "shap_value": 0.0537062649106937,
+        "direction": "supports the predicted class"
+      },
+      {
+        "feature": "srv_count",
+        "true_value": 10.0,
+        "shap_value": 0.05034323919831925,
+        "direction": "supports the predicted class"
+      },
+      {
+        "feature": "diff_srv_rate",
+        "true_value": 0.06,
+        "shap_value": 0.04974774676993498,
+        "direction": "supports the predicted class"
+      },
+      {
+        "feature": "logged_in",
+        "true_value": 0.0,
+        "shap_value": 0.04768484014846906,
+        "direction": "supports the predicted class"
+      }
+    ],
+    "base_value": 0.20008529468541658,
+    "rf_predicted_class": "dos",
+    "rf_anomaly_confidence": 1.0,
+    "isolation_forest_score": -0.08771500662576726,
+    "isolation_risk": 0.7169981844316669,
+    "isolation_threshold": 0.7,
+    "rf_anomaly": true,
+    "isolation_anomaly": true,
+    "fused_anomaly": true,
+    "fused_confidence": 0.8867992737726667,
+    "alert_reason": "both",
+    "source_ip": "192.168.1.47",
+    "model_version": "baseline-nsl-kdd"
+  },
+  "ticket": "**1. Incident Summary**\n\nConnection telemetry from 192.168.1.47 was flagged as suspicious at 2026-12-19T07:01:22.487644+00:00. Random Forest classified the activity as dos with 100.0% family confidence. Isolation Forest also measured 71.7% anomaly risk; the fused anomaly confidence was 88.7%, requiring analyst validation and containment triage.\n\n**2. Attack Classification**\n\n- Type: dos\n- Random Forest family confidence: 100.0%\n- Isolation Forest anomaly risk: 71.7%\n- Fused anomaly confidence: 88.7%\n\n**3. Why flagged - Evidence**\n\n- Isolation Forest signal: risk 71.7% (configured threshold 70.0%); raw decision score -0.087715, where lower values are more anomalous.\n- dst_host_rerror_rate: observed value 1.0; supports the predicted class.\n- count: observed value 229.0; supports the predicted class.\n- dst_host_diff_srv_rate: observed value 0.06; supports the predicted class.\n- flag_SF: observed value 0.0; supports the predicted class.\n- src_bytes: observed value 0.0; supports the predicted class.\n\n**4. Immediate Containment Steps**\n\n1. Validate whether 192.168.1.47 maps to an expected internal asset or approved scanner.\n2. Review recent authentication, connection, and firewall events involving the source and destination pair.\n3. Temporarily restrict the source if the activity is unauthorized or recurring.\n4. Preserve packet, flow, and endpoint evidence before remediation.\n\n**5. Investigation Queries**\n\n```spl\nindex=network sourcetype=firewall src_ip=\"192.168.1.47\" earliest=-24h\n| stats count, values(action), values(dest_ip), values(dest_port), values(app) by src_ip\n```\n\n```spl\nindex=network sourcetype=ids src_ip=\"192.168.1.47\" earliest=-24h\n| table _time signature severity src_ip dest_ip dest_port\n```\n\n**6. Escalation Recommendation**\n\nP2 - Escalate to the SOC lead if the traffic is not attributable to approved scanning, backup, or administrative activity. Raise to P1 if the same source shows confirmed exploitation, lateral movement, or impact on production services.",
+  "output": "Loaded 125,973 training rows and 22,544 test rows.\nTraining families: {'dos': 45927, 'normal': 67343, 'probe': 11656, 'r2l': 995, 'u2r': 52}\nTest families: {'dos': 7460, 'normal': 9711, 'probe': 2421, 'r2l': 2885, 'u2r': 67}\nPrepared 122 model features. Class balancing: random_oversampling.\nSelected test row: 0\n\n=== SOC Incident Ticket ===\n\n**1. Incident Summary**\n\nConnection telemetry from 192.168.1.47 was flagged as suspicious at 2026-12-19T07:01:22.487644+00:00. Random Forest classified the activity as dos with 100.0% family confidence. Isolation Forest also measured 71.7% anomaly risk; the fused anomaly confidence was 88.7%, requiring analyst validation and containment triage.\n\n**2. Attack Classification**\n\n- Type: dos\n- Random Forest family confidence: 100.0%\n- Isolation Forest anomaly risk: 71.7%\n- Fused anomaly confidence: 88.7%\n\n**3. Why flagged - Evidence**\n\n- Isolation Forest signal: risk 71.7% (configured threshold 70.0%); raw decision score -0.087715, where lower values are more anomalous.\n- dst_host_rerror_rate: observed value 1.0; supports the predicted class.\n- count: observed value 229.0; supports the predicted class.\n- dst_host_diff_srv_rate: observed value 0.06; supports the predicted class.\n- flag_SF: observed value 0.0; supports the predicted class.\n- src_bytes: observed value 0.0; supports the predicted class.\n\n**4. Immediate Containment Steps**\n\n1. Validate whether 192.168.1.47 maps to an expected internal asset or approved scanner.\n2. Review recent authentication, connection, and firewall events involving the source and destination pair.\n3. Temporarily restrict the source if the activity is unauthorized or recurring.\n4. Preserve packet, flow, and endpoint evidence before remediation.\n\n**5. Investigation Queries**\n\n```spl\nindex=network sourcetype=firewall src_ip=\"192.168.1.47\" earliest=-24h\n| stats count, values(action), values(dest_ip), values(dest_port), values(app) by src_ip\n```\n\n```spl\nindex=network sourcetype=ids src_ip=\"192.168.1.47\" earliest=-24h\n| table _time signature severity src_ip dest_ip dest_port\n```\n\n**6. Escalation Recommendation**\n\nP2 - Escalate to the SOC lead if the traffic is not attributable to approved scanning, backup, or administrative activity. Raise to P1 if the same source shows confirmed exploitation, lateral movement, or impact on production services.\n",
+  "assets": {
+    "docs/demo.gif": "ff2d63163857d4bfe5eaf45245917a7702f2a804ab9062167460d97a4de05b1d",
+    "docs/demo.svg": "94eb5e8e2725fca640f55df98c3ab73766fdab2c0479b94308de938d95fb2712",
+    "docs/ticket_preview.png": "cc752b62a6d17a5a2b74968edd2fc0e0223654f62d6874d1d6cfba6abcad46dc",
+    "docs/sample_ticket.md": "dd88a8d9581cce98d2fa81aaf2ccba18c5ef8c9d4b6e486f8cf3289e8a91b932"
+  }
+}

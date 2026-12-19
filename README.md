@@ -14,7 +14,16 @@ An explainable AI triage pipeline that classifies NSL-KDD network connections in
 
 ## See It Run
 
-![Animated AI-SOC-Assistant terminal demo](docs/demo.gif)
+![Analyst console walkthrough: an alert is reviewed, corrected and used to train a candidate](docs/console_walkthrough.gif)
+
+The Streamlit console on a synthetic demonstration workspace, from an alert to its review to a
+trained candidate; nothing is promoted. [How these images were made](docs/console_screenshots.md).
+
+![Command-line run: python -m src.pipeline --no-llm --no-store](docs/demo.gif)
+
+One real command-line run on the NSL-KDD files: KDDTest+ row 0, the first alert, and its
+[full incident ticket](docs/ticket_preview.png). The run's output, evidence and dataset digests
+are recorded in [docs/demo_run.json](docs/demo_run.json).
 
 ## Why This Is Different
 
@@ -65,10 +74,8 @@ For every flagged connection, SHAP ranks the features that drove the prediction 
 
 Those drivers become plain-English evidence in the generated ticket:
 
-![Generated SOC incident ticket preview](docs/ticket_preview.png)
-
 ```text
-3. Why Flagged - Evidence
+3. Why flagged - Evidence
 - Isolation Forest signal: risk 82.6% (configured threshold 70.0%);
   raw decision score -0.111155, where lower values are more anomalous.
 - flag_S0: observed value 1.0; supports the predicted class.
@@ -315,10 +322,14 @@ python -m src.evaluate
 python -m src.evaluate --use-test-set
 ```
 
-Regenerate the README ticket preview and animated terminal demo:
+Regenerate the README's command-line demo (GIF, SVG and full-ticket preview) and the sample
+ticket from their records. `--refresh` first re-runs `python -m src.pipeline --no-llm --no-store`
+(it needs the NSL-KDD files), and `tests/test_readme_assets.py` checks the assets against the
+records:
 
 ```bash
-python scripts/generate_readme_assets.py
+python scripts/generate_readme_assets.py            # from docs/demo_run.json
+python scripts/generate_readme_assets.py --refresh  # re-run the pipeline and update the record
 ```
 
 Committed evaluation evidence keeps the runtime and dependency versions it was produced with, which can predate the current pins and supported Python range. For example, the frozen triage development record binds Python 3.10.12 and its library versions. Replaying a record exactly needs its recorded runtime; that is separate from the application setup in the Quickstart. Record the Python version, dependency inventory, dataset checksums, arguments, and random seed when publishing a comparison. Use `--use-test-set` for the separate `KDDTest+` cross-distribution protocol.
@@ -567,7 +578,7 @@ src/
   ui.py           analyst console design system: tokens, CSS, and render helpers
   validate_unsw.py  zero-tuning UNSW-NB15 transfer benchmark
 scripts/
-  generate_readme_assets.py   terminal GIF and ticket-preview generator
+  generate_readme_assets.py   recorded CLI demo, ticket preview and console walkthrough
   generate_evolution_pdf.py   two-page engineering evolution brief generator
   download_unsw_nb15.py       checksum-verified external dataset downloader
   audit_dependencies.py       blocking pip-audit gate with reviewed acceptances
