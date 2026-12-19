@@ -1,5 +1,5 @@
 # The packages this project uses directly. requirements.txt is the lock generated from
-# this file: edit the pins here, then follow "Updating dependencies" in README.md.
+# this file: edit the pins here, then follow "Updating dependencies" in docs/dependencies.md.
 # Test and browser tools don't belong here; the Docker image installs this set.
 
 confluent-kafka==2.15.0
