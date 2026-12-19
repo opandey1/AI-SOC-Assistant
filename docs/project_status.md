@@ -96,17 +96,19 @@ included in its commits.
   Streamlit leaves `expanded` out of a label-only update, and the browser then drew the box
   closed. Once the runtime has loaded, the label now says "Analyzing connection" or
   "Replaying events" instead of "Loading detection runtime".
-- **C12 - Submitted reviews:** the console saves submitted reviews in order and retains
-  outcomes across interrupted runs. Streamlit stops a run when another change
-  arrives, and a review that the stopped run had taken was lost, or stored without a
-  confirmation. A submission now outlives its run (`src/review_submission.py`), and a later
-  run waits for a save that is still being written. A different review sent in the meantime
-  no longer replaces it; both are answered, and the second is refused, like any other, if
-  the analyst has left the queue before its save began. A double-click stored two reviews
-  under the All filter; it now stores one. A review sent as the console stops, for its
-  dataset, registry or database, is reported as not saved, even if that message is
-  interrupted. A timing question remains open: the C14 review found intermittent
-  missing confirmations when switching to All immediately after saving. See
+- **C12 - Submitted reviews:** once the submit callback has captured a review, the console
+  keeps it across interrupted runs and saves it at most once, in the order sent. A press
+  overtaken before or during its callback can be lost without a message, a Streamlit limit,
+  so a visible confirmation is not guaranteed for every press. Streamlit stops a run when
+  another change arrives, and a review that the stopped run had taken was lost, or stored
+  without a confirmation. A submission now outlives its run (`src/review_submission.py`),
+  and a later run waits for a save that is still being written. A different review sent in
+  the meantime no longer replaces it; both are answered, and the second is refused, like any
+  other, if the analyst has left the queue before its save began. A double-click stored two
+  reviews under the All filter; it now stores one. A review sent as the console stops, for
+  its dataset, registry or database, is reported as not saved, even if that message is
+  interrupted. A timing question remains open (C15): the C14 review found two stored reviews
+  without a visible confirmation when switching to All immediately after saving. See
   [browser_testing.md](browser_testing.md#a-busy-console---17-december-2026).
 - **C13 - Missing dataset:** the console's message no longer mentions `--train` and
   `--test`, which only the command-line tools have. `src/ingest.py` is unchanged, because

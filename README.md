@@ -153,6 +153,10 @@ streamlit run streamlit_app.py
 
 ![AI-SOC-Assistant analyst console showing a flagged DoS connection, its SHAP drivers, and the generated incident ticket](docs/console_triage.png)
 
+*Captured in a synthetic demonstration workspace (311 training rows, documentation-range IP
+addresses): the scores are illustrative, not measured results. How this and the other console
+images were made, and what was staged: [console_screenshots.md](docs/console_screenshots.md).*
+
 The console reads the same NSL-KDD files and persists alert tickets to `state/soc_feedback.db`.
 Feedback runs save separate bundles under `models/registry/`; only explicit promotion
 changes its selected artifact. The sidebar still defaults to Baseline. Existing
@@ -557,7 +561,7 @@ src/
   triage_assessor.py    advisory triage verdicts and their metrics (backtest only)
   retrain.py      analyst-feedback Random Forest update
   console_operation.py  session-local triage and retraining requests and outcomes
-  review_submission.py  one submitted review: stored at most once, always reported
+  review_submission.py  retains captured reviews across reruns; no duplicate saves per submission
   runtime.py      shared single-connection analysis runtime
   streaming.py    delayed replay plus Kafka consumer/publisher
   ui.py           analyst console design system: tokens, CSS, and render helpers

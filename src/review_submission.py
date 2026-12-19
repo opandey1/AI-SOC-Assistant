@@ -1,13 +1,19 @@
-"""Reviews sent from the console: each stored at most once, and its result always reported.
+"""Reviews sent from the console: each saved at most once, and kept until its result is issued.
 
 Streamlit answers every widget change with a new script run. By default
 (``runner.fastReruns``) the new run does not wait for the current one, which stops at its
 next Streamlit call. That can fall between taking a review and saving it, or between saving
 it and saying so, and the analyst was then told nothing (C12).
 
-The console therefore keeps a submission in session state until a run that showed its
-result has finished. Whichever run reaches it first saves it; any later run gets the same
-result. A different review sent in the meantime waits its turn instead of replacing it.
+The console therefore keeps a captured submission in session state until a run that issued
+its result has finished; ``finish_run`` in streamlit_app.py then marks it shown. Nothing comes
+back from the browser, so that does not prove the analyst saw the message. Whichever run
+reaches it first saves it; any later run gets the same result. A different review sent in the
+meantime waits its turn instead of replacing it.
+
+A press can still be lost before it is captured: if the next change arrives before the
+submit callback has put the submission in session state, Streamlit stops that run and the
+press is gone without a message. Nothing here can see such a press.
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ class ReviewSubmission:
     notes: str | None = None
 
     def __post_init__(self) -> None:
-        self.shown = False  # the console sets this when a run that showed the result ends
+        self.shown = False  # set when a run that issued the result ends; the browser never says
         self._lock = Lock()
         self._settled = False
         # None once the review is stored. Until then it is not, whatever else goes wrong.
@@ -64,8 +70,9 @@ class ReviewSubmission:
     def repeats(self, earlier: ReviewSubmission | None) -> bool:
         """Whether this is a second press on the same draft, not another review.
 
-        It is while the first press has no visible result yet, and just after the review
-        was stored. Once an error has been shown, pressing again is a retry.
+        It is while no finished run has issued the first press's result yet, and just after
+        the review was stored. Once a finished run has issued an error, pressing again is a
+        retry.
         """
 
         if earlier is None or self != earlier:
