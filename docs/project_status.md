@@ -1,23 +1,24 @@
 # Project Status and Verification
 
-Snapshot: **26 November 2026**, `main` at `7c92836` (PR #7). This is a dated evidence
-record, not a claim that every roadmap item is complete. It replaces the 9 October
+Snapshot: **19 December 2026**, `main` at `dfa6b72` (PR #42). This is a dated evidence
+record, not a claim that every roadmap item is complete. It replaces the 26 November
 snapshot; earlier task-level evidence stays in the task records linked at the end.
 
 ## Verification Snapshot
 
 | Check | Evidence | Scope / limitation |
 |---|---|---|
-| Unit/AppTest tests | 355 passed: 84.13% in a clean export (Linux, Python 3.10.12) and 84.24% locally (Windows, Python 3.12.14), both on 25 November; 70% floor enforced | 2,753 runtime statements. Statement coverage is not semantic completeness. 924 dependency warnings remain. |
-| Lint and dependency consistency | Black (47 files), flake8 and `pip check` pass | Same clean-export run. |
-| GitHub Actions | PRs #4–#7 merged by the owner on 25–26 November. All jobs green after PR #5 (owner-confirmed) and on PR #6 [run 45666223921](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45666223921) and PR #7 [run 45676311393](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45676311393) (Codex read the logs; PR #7's Chromium job reported 23 passed) | Two Chromium failures were diagnosed from CI logs and fixed: font serving after PR #4 merged (fixed in PR #5), and a download-triggered rerun on PR #6's own run (fixed before merge). |
-| Browser suite | 49 collected Chromium cases: 20 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, 3 readiness checks, 1 contrast case and 21 busy-console cases; blocking CI job | [Dated verification and C14 scope](browser_testing.md#a-busy-console---17-december-2026). Synthetic fixtures, not a quality benchmark. |
+| Unit/AppTest tests | 1,029 passed and 1 skipped (Windows did not let the test create a symbolic link): 88.90% on 19 December (Windows, Python 3.12.14); 70% floor enforced. CI's Python 3.11 and 3.12 jobs passed on `main` at `dfa6b72` ([run 50508636998](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/50508636998)) | 3,739 runtime statements. Statement coverage is not semantic completeness. |
+| Lint and dependency consistency | Black (82 files), flake8, `pip check` and `python -m scripts.check_environment` (95 locked packages, no problems) pass | Same local run; CI repeats them on Linux. |
+| GitHub Actions | Every job passed on `main` at `dfa6b72` (PR #42, 19 December) in [run 50508636998](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/50508636998): Python 3.11 and 3.12 (lock comparison, dependency audit, Black, flake8 and tests), Browser regression (Chromium), and Build non-root container (lock comparison, Compose smoke test and Grype scan) | Earlier milestone runs are linked in the rows below, and November's PR #6 and #7 runs are [45666223921](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45666223921) and [45676311393](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/45676311393). Two Chromium failures then were diagnosed from CI logs and fixed in PRs #5 and #6. |
+| Browser suite | 49 collected Chromium cases: 20 console workflows and 4 candidate lifecycle workflows at 1440/1024/390/320 px, 3 readiness checks, 1 contrast case and 21 busy-console cases; blocking CI job, which passed on `main` at `dfa6b72` | [Dated verification and C14 scope](browser_testing.md#a-busy-console---17-december-2026). Synthetic fixtures, not a quality benchmark. |
 | Real-data candidate check | Two governed candidates trained on KDDTrain+ and evaluated on KDDTest+ on 25 November; both rejected | Each added five correct corrections whose own predictions stayed the same. Each lowered accuracy and some class recalls while raising macro F1, so the zero-tolerance check rejected both. See [real-data review evidence](candidate_governance.md#real-data-review-evidence). Open under E3. |
-| Dependency pins | Python 3.11+ (3.10 dropped on 6 December; end of life since 1 October). `requirements.txt` locks every runtime package for local installs, CI and Docker, generated from the direct pins in `requirements.in`; `scripts/check_environment.py` compares an installation with it | E9, merged in PR #27 on 11 December; every job passed on `main` afterwards ([run 48819044703](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48819044703)), including the first Linux installs of the lock and the comparison inside the Docker image. Linux versions are those of the green 9 December run, except `orjson` and the two packages that required it (see Next Work 4). Windows was checked locally on Python 3.12; macOS is resolved, not tested. Versions are locked, not file hashes. The test and browser tools have locks of their own (E13, merged in PR #30 on 12 December; every job passed on `main`, [run 48990425621](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48990425621)). Since PR #31 (E14, merged 12 December; every job passed on `main`, [run 49003846451](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/49003846451)), CI checks each tool install against the runtime lock and that tool's lock together, and the console names an unsupported or mismatched Python. |
-| Dependency advisories | `pip-audit` 2.7.3 `--strict` on 12 December, reading the runtime lock and the tool locks: none | Until the lock, the audit resolved `requirements.txt` itself and never reported `packaging`; it now fails if any locked package is left out. On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
-| Container image | CI builds the image, compares its packages with the lock, runs it through `docker-compose.yml` (`scripts/smoke_test_container.py`) and scans it with Grype (`scripts/scan_image.py`, blocking on any vulnerability with a fix the image can take) | E4/E5, merged in PR #28 on 12 December. Both passed in CI on the PR and on `main` ([run 48968813299](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48968813299): smoke test 13 s, scan 87 s); there is no Docker here. Checked locally beforehand: the smoke test's commands on an `/app`-shaped copy, its merged Compose configuration rendered by Compose 5.1.3, and Grype 0.122.1 on the published base image and on the locked packages. The base image fails the gate with 84 fixable matches, and the Dockerfile's Debian updates and the removal of `setuptools` and `wheel` address all of them. |
+| Dependency pins | Python 3.11 and 3.12 (3.10 dropped on 6 December; end of life since 1 October). `requirements.txt` locks every runtime package for local installs, CI and Docker, generated from the direct pins in `requirements.in`; `scripts/check_environment.py` compares an installation with it | E9, merged in PR #27 on 11 December; every job passed on `main` afterwards ([run 48819044703](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48819044703)), including the first Linux installs of the lock and the comparison inside the Docker image. Linux versions are those of the green 9 December run, except `orjson` and the two packages that required it (see Next Work 4). Windows was checked locally on Python 3.12; macOS is resolved, not tested. Versions are locked, not file hashes. The test and browser tools have locks of their own (E13, merged in PR #30 on 12 December; every job passed on `main`, [run 48990425621](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48990425621)). Since PR #31 (E14, merged 12 December; every job passed on `main`, [run 49003846451](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/49003846451)), CI checks each tool install against the runtime lock and that tool's lock together, and the console names an unsupported or mismatched Python. |
+| Dependency advisories | `pip-audit` 2.7.3 `--strict` on 12 December, reading the runtime lock and the tool locks: none. CI's blocking audit of all three locks passed again on 19 December (run 50508636998) | Until the lock, the audit resolved `requirements.txt` itself and never reported `packaging`; it now fails if any locked package is left out. On 26 November there were 60 in 8 packages, and the CI audit step was non-blocking. The LangChain/LangGraph 1.x pins cleared 18; Streamlit 1.68 with Pillow 13.0.0, pinned directly, cleared the 42 in Pillow 12.3.0. `pip-audit-accepted.txt` accepts nothing. CI's audit step blocks on any advisory, an incomplete scan or an expired review date (see Next Work 4). |
+| Container image | CI builds the image, compares its packages with the lock, runs it through `docker-compose.yml` (`scripts/smoke_test_container.py`) and scans it with Grype (`scripts/scan_image.py`, blocking on any vulnerability with a fix the image can take) | Passed again on `main` at `dfa6b72` on 19 December. E4/E5, merged in PR #28 on 12 December. Both passed in CI on the PR and on `main` ([run 48968813299](https://github.com/opandey1/AI-SOC-Assistant/actions/runs/48968813299): smoke test 13 s, scan 87 s); there is no Docker here. Checked locally beforehand: the smoke test's commands on an `/app`-shaped copy, its merged Compose configuration rendered by Compose 5.1.3, and Grype 0.122.1 on the published base image and on the locked packages. The base image fails the gate with 84 fixable matches, and the Dockerfile's Debian updates and the removal of `setuptools` and `wheel` address all of them. |
 | Figma file | Design-system pass on 12–13 December with the full Figma connector, saved as version 2432150671269320635. It used 13 to 15 of the Starter plan's 20 monthly calls (the Figma account page shows the exact count) | Items 27, 28, 30, 31 and 6 done; item 29 partial (see Closed Tracking Items and Partial Progress). Checked by renders of the saved file, not yet by Codex. Items 2–5 and 7–26 were not rechecked. |
-| Evolution brief | Dated 155-test checkpoint | Not regenerated; this record holds the current numbers. |
+| Evolution brief | Dated 9 October 2026 checkpoint (155 tests) | Kept as a snapshot, not regenerated: the README links it as one, and this record holds the current numbers. |
+| Public README and assets | README restructured (PR #42); architecture and model-governance diagrams (PR #41); command-line demo assets generated from a recorded run (PR #40); console screenshots and walkthrough (PR #39). All merged on 19 December. That day `scripts/generate_readme_assets.py` reproduced the demo assets byte for byte, and the walkthrough GIF from its frames (kept outside the repository); the diagrams' generator, kept outside the repository, reproduced both SVGs and passed its Chromium layout checks; and every relative link in the tracked Markdown files resolved. | The console images use a staged synthetic workspace ([how they were made](console_screenshots.md)). External links were checked the same day; the Figma links need access to the owner's file. |
 
 ## November Review Cycles
 
@@ -71,6 +72,9 @@ included in its commits.
 - **B2 - Interpreter verification:** actual local versions are recorded above. Standardising
   the local interpreter on the CI matrix is a separate optional follow-up.
 - **C1 - Ticket formatting:** template headings, sample ticket and tests are coordinated.
+- **C2/C3 - Architecture diagram:** on 19 December (PR #41) a generated diagram replaced
+  the one these items covered. Its text stays live and accessible, and in Chromium, with
+  the default fonts, Arial and Verdana, every text sits inside its card without overlaps.
 - **C4 - Review controls:** native captioned disposition cards and coloured family pills,
   explicit choice/name validation, ticket-scoped drafts and safe queue resets. Since PR #7
   a submitted review is attributed to the drafted ticket. Since 29 November a false
@@ -304,27 +308,32 @@ included in its commits.
    components on the screens and redraws items 2-5 and 7-26 where the app differs. The
    Starter plan allows 20 Figma calls a month; `FIGMA_DESIGN_BACKLOG.md` lists the node
    IDs.
-6. Remaining: G4/G5, F2-F4, C2/C3, D4 and H2-H3, by risk and benefit.
+6. Remaining: G4/G5, F2-F4, D4 and H2-H3, by risk and benefit, and three items found on
+   18 December: C15 (two saved reviews showed no confirmation in a timing test,
+   unexplained), C16 (Triage's result stays on the Model page while it waits for earlier
+   training) and D5 (no test reaches "Training did not run").
 
-Profile pin and README publication (I1/I2) are unverified and must not be marked
-complete from this repository alone.
+The repository is public. Pinning it on the owner's GitHub profile and publishing
+profile or resume descriptions (I1/I2) are the owner's steps, not verified here.
 
 ## How This Snapshot Was Verified
 
-Run on 25-26 November against a clean `git archive` of the merged commits, Linux,
-Python 3.10.12, with `requirements.txt` (including the web-stack constraints) installed:
+Run on 19 December 2026 in a Windows checkout of `dfa6b72`, with Python 3.12.14 and the
+locked runtime and test tools installed:
 
 ```bash
 python -m pytest --cov --cov-report=term-missing --cov-fail-under=70
 python -m black --check streamlit_app.py src tests browser_tests scripts
 python -m flake8 streamlit_app.py src tests browser_tests scripts
 python -m pip check
-python -m pip_audit --requirement requirements.txt --progress-spinner off --format json
+python -m scripts.check_environment
+python scripts/generate_readme_assets.py   # then git status: no file changed
 ```
 
-The Windows Python 3.12.14 figures, the browser runs and the PR #6/#7 CI log results are
-from Codex's November HANDOFF entries. Commands for earlier snapshots are in the task records and in this file's Git
-history.
+The Linux jobs, the Chromium suite, the dependency audit and the container checks are
+CI's, from run 50508636998. The 26 November snapshot's commands, run on a clean
+`git archive` with Python 3.10.12, are in this file's Git history; earlier snapshots'
+are in the task records.
 
 ## Task Records
 

@@ -1,6 +1,13 @@
 # Long-Term Implementation Record
 
-This record maps the five Long-Term tasks in `AI-SOC-Assistant - Next Steps.docx` to the implemented code, reproducible commands, and observed validation results. Commands assume the repository root and a Windows virtual environment at `.venv`. During the final audit, the same commands were executed with Python 3.12.13 from `C:\Users\ojasp\AppData\Local\Temp\ai-soc-assistant-audit-py312-20260811\Scripts\python.exe`.
+> **Historical record (11 August 2026).** Later work changed some of these commands:
+> retraining now saves a versioned candidate to the model registry and no longer takes
+> `--report`, governed training needs five eligible corrections, and promotion is a
+> separate, explicit step. The README has the current
+> [setup](../README.md#quickstart) and
+> [review and retraining](../README.md#analyst-workflow-and-governance) commands.
+
+This record maps the five Long-Term tasks in `AI-SOC-Assistant - Next Steps.docx` to the implemented code, reproducible commands, and observed validation results. Commands assume the repository root and a Windows virtual environment at `.venv`. During the final audit on 11 August 2026, the same commands were executed with Python 3.12.13 from a temporary virtual environment.
 
 ## 1. Live Sensor Ingestion
 
