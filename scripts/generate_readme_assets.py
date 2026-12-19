@@ -11,8 +11,15 @@ frames captured on a synthetic workspace (see ``docs/console_screenshots.md``).
     python scripts/generate_readme_assets.py --refresh    # run the pipeline first (needs data/)
     python scripts/generate_readme_assets.py --walkthrough FRAMES_DIR
 
-``tests/test_readme_assets.py`` checks the record against today's renderer and the committed
-cross-distribution evidence, and the committed assets against the record.
+``--refresh`` runs from the repository root only. It refuses a dataset file that would shadow
+data/ (src.ingest reads the working directory and root-level files first), a run that loaded
+other files, and files that changed during the run. ``--walkthrough`` takes only the frames
+docs/console_screenshots.md approves, as listed in the capture manifest beside them, and
+checks them before writing anything.
+
+``tests/test_readme_assets.py`` checks the record against today's renderer, the committed
+cross-distribution evidence and the evaluations' dataset digests, and the committed assets
+against the record.
 """
 
 from __future__ import annotations
@@ -85,23 +92,78 @@ def _git(*args: str) -> str:
 
 
 # -- The recorded run -------------------------------------------------------------------------
-def refresh_record() -> dict:
-    """Run the pipeline exactly as its command line does, and record what it printed and what
-    the template renderer received. Needs the NSL-KDD files in data/."""
+DATASETS = {"train": "data/KDDTrain+.txt", "test": "data/KDDTest+.txt"}
 
-    if _git("status", "--porcelain", "--", "src", "streamlit_app.py"):
-        raise SystemExit("Commit the application changes before refreshing the record.")
+
+def _import_project() -> None:
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
+
+
+def _shown(path: Path, root: Path) -> str:
+    for base in (root, Path.cwd()):
+        try:
+            return path.relative_to(base.resolve()).as_posix()
+        except ValueError:
+            continue
+    return path.name
+
+
+def pipeline_inputs(root: Path = PROJECT_ROOT) -> dict[str, Path]:
+    """The NSL-KDD files ``python -m src.pipeline`` reads when started here, which must be the
+    two files the record names. src.ingest searches the working directory first and prefers
+    a root-level file to data/, so a stray copy would silently replace the recorded one."""
+
+    _import_project()
+    from src.ingest import resolve_dataset_paths
+
+    resolved = resolve_dataset_paths(search_roots=[root, Path.cwd()])  # as run_pipeline does
+    inputs = {}
+    for split, relative in DATASETS.items():
+        expected = (root / relative).resolve()
+        actual = Path(getattr(resolved, split)).resolve()
+        if actual != expected:
+            raise SystemExit(
+                f"python -m src.pipeline would read {_shown(actual, root)} as its {split} file, "
+                f"not {relative}. Move that file aside and run from the repository root."
+            )
+        inputs[split] = expected
+    return inputs
+
+
+def fingerprint(inputs: dict[str, Path]) -> dict[str, dict]:
+    """SHA-256 and line count of each dataset file, keyed by the name the record uses."""
+    prints = {}
+    for split, path in inputs.items():
+        data = path.read_bytes()
+        prints[DATASETS[split]] = dict(
+            sha256=hashlib.sha256(data).hexdigest(), rows=data.count(b"\n")
+        )
+    return prints
+
+
+def refresh_record() -> dict:
+    """Run the pipeline exactly as its command line does, and record what it printed and what
+    the template renderer received. Needs the NSL-KDD files in data/. The record is refused if
+    the pipeline would read, or read, other files, or if they change during the run."""
+
+    if Path.cwd().resolve() != PROJECT_ROOT.resolve():
+        raise SystemExit("Run --refresh from the repository root, as the recorded command is.")
+    if _git("status", "--porcelain", "--", "src", "streamlit_app.py"):
+        raise SystemExit("Commit the application changes before refreshing the record.")
+    inputs = pipeline_inputs()
+    before = fingerprint(inputs)
+    _import_project()
     import src.agent as agent
+    import src.ingest as ingest
     import src.pipeline as pipeline
     from src.runtime import jsonable_record
 
     seen: dict = {}
-    original = agent.render_template_ticket
+    render, load = agent.render_template_ticket, ingest.load_nsl_kdd
 
     def recording_renderer(shap_bundle, *, src_ip=None, timestamp=None):
-        ticket = original(shap_bundle, src_ip=src_ip, timestamp=timestamp)
+        ticket = render(shap_bundle, src_ip=src_ip, timestamp=timestamp)
         seen.update(
             evidence=jsonable_record(shap_bundle),
             source_ip=src_ip,
@@ -110,25 +172,33 @@ def refresh_record() -> dict:
         )
         return ticket
 
+    def recording_loader(*args, **kwargs):
+        seen["dataset"] = dataset = load(*args, **kwargs)
+        return dataset
+
     argv, buffer = sys.argv, io.StringIO()
-    agent.render_template_ticket = recording_renderer
+    agent.render_template_ticket, ingest.load_nsl_kdd = recording_renderer, recording_loader
     sys.argv = ["src.pipeline", *ARGUMENTS]
     try:
         with redirect_stdout(buffer):
             pipeline.main()
     finally:
-        agent.render_template_ticket = original
+        agent.render_template_ticket, ingest.load_nsl_kdd = render, load
         sys.argv = argv
+    if fingerprint(inputs) != before:
+        raise SystemExit("A dataset file changed during the run; nothing was recorded.")
+    dataset = seen.get("dataset")
+    used = dataset and {split: Path(getattr(dataset.paths, split)).resolve() for split in inputs}
+    if used != inputs:
+        raise SystemExit("The pipeline read other dataset files than it resolved beforehand.")
+    if (len(dataset.train), len(dataset.test)) != tuple(
+        before[DATASETS[split]]["rows"] for split in ("train", "test")
+    ):
+        raise SystemExit("The loaded row counts differ from the dataset files' line counts.")
     output = buffer.getvalue()
     selected = re.search(r"^Selected test row: (\d+)$", output, re.MULTILINE)
     if not selected or "ticket" not in seen:
         raise SystemExit("The pipeline produced no ticket to record.")
-    datasets = {}
-    for name in ("KDDTrain+.txt", "KDDTest+.txt"):
-        path = PROJECT_ROOT / "data" / name
-        with path.open("rb") as handle:
-            rows = sum(1 for _ in handle)
-        datasets[f"data/{name}"] = dict(sha256=asset_digest(path), rows=rows)
     return dict(
         description=(
             "One real run of the command-line pipeline, the source of docs/demo.gif, "
@@ -137,7 +207,7 @@ def refresh_record() -> dict:
         ),
         command=COMMAND,
         commit=_git("rev-parse", "--short", "HEAD"),
-        datasets=datasets,
+        datasets=before,
         selected_test_row=int(selected.group(1)),
         source_ip=seen["source_ip"],
         timestamp=seen["timestamp"],
@@ -381,16 +451,57 @@ def sample_ticket_text() -> str:
 
 
 # -- docs/console_walkthrough.gif ------------------------------------------------------------------
-def console_walkthrough(frames_dir: Path, output: Path) -> Path:
-    """Assemble the console walkthrough from captured frames, each with a caption bar."""
+def approved_frames() -> dict[str, str]:
+    """Each frame's SHA-256 prefix, as docs/console_screenshots.md records it."""
+    note = (DOCS_DIR / "console_screenshots.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| (\d) \|[^|\n]*\| `([0-9a-f]{12})` \|$", note, re.MULTILINE)
+    return {WALKTHROUGH[int(number) - 1][0]: prefix for number, prefix in rows}
+
+
+def walkthrough_frames(frames_dir: Path, approved: dict[str, str] | None = None) -> list[Path]:
+    """The frames to assemble, in order, or SystemExit before anything is written.
+
+    The folder must hold exactly the frames WALKTHROUGH captions, its capture manifest
+    (manifest.json beside the folder) must list each with the same SHA-256, and each must be
+    the frame docs/console_screenshots.md records. A session that saved a sixth frame
+    (06-comparison.png) needs WALKTHROUGH, its captions and that note updated first."""
+
+    names = [name for name, _ in WALKTHROUGH]
+    found = sorted(path.name for path in frames_dir.iterdir() if path.is_file())
+    if found != sorted(names):
+        raise SystemExit(
+            f"Expected exactly the frames {names} in {frames_dir.name}, found {found}."
+        )
+    manifest = frames_dir.parent / "manifest.json"
+    if not manifest.is_file():
+        raise SystemExit(f"No capture manifest beside {frames_dir.name}.")
+    listed = {
+        item["file"]: item["sha256"]
+        for item in json.loads(manifest.read_text(encoding="utf-8"))["images"]
+        if item["file"].startswith(f"{frames_dir.name}/")
+    }
+    if sorted(listed) != sorted(f"{frames_dir.name}/{name}" for name in names):
+        raise SystemExit("The capture manifest lists other frames than the folder holds.")
+    approved = approved_frames() if approved is None else approved
+    for name in names:
+        digest = hashlib.sha256((frames_dir / name).read_bytes()).hexdigest()
+        if listed[f"{frames_dir.name}/{name}"] != digest:
+            raise SystemExit(f"{name} differs from its capture record.")
+        if not approved.get(name) or not digest.startswith(approved[name]):
+            raise SystemExit(f"{name} is not the frame docs/console_screenshots.md records.")
+    return [frames_dir / name for name in names]
+
+
+def console_walkthrough(paths: list[Path], output: Path) -> Path:
+    """Assemble the checked walkthrough frames, each with a caption bar."""
 
     from PIL import Image, ImageDraw
 
     width, bar = 960, 64
     caption, note = _font(17, bold=True, mono=False), _font(13, mono=False)
     frames = []
-    for number, (name, text) in enumerate(WALKTHROUGH, start=1):
-        shot = Image.open(frames_dir / name).convert("RGB")
+    for number, (path, (_, text)) in enumerate(zip(paths, WALKTHROUGH), start=1):
+        shot = Image.open(path).convert("RGB")
         shot = shot.resize((width, round(shot.height * width / shot.width)), Image.LANCZOS)
         frame = Image.new("RGB", (width, shot.height + bar), BACKGROUND)
         frame.paste(shot, (0, bar))
@@ -424,6 +535,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Folder of console frames to assemble into the walkthrough GIF.",
     )
     args = parser.parse_args(argv)
+    frames = walkthrough_frames(args.walkthrough) if args.walkthrough else None
     record = refresh_record() if args.refresh else load_record()
     record.pop("assets", None)
     written = [
@@ -438,8 +550,8 @@ def main(argv: list[str] | None = None) -> int:
         path.relative_to(PROJECT_ROOT).as_posix(): asset_digest(path) for path in written
     }
     write_record(record)
-    if args.walkthrough:
-        written.append(console_walkthrough(args.walkthrough, DOCS_DIR / "console_walkthrough.gif"))
+    if frames:
+        written.append(console_walkthrough(frames, DOCS_DIR / "console_walkthrough.gif"))
     for path in [*written, RECORD]:
         print(f"Generated {path.relative_to(PROJECT_ROOT).as_posix()}")
     return 0

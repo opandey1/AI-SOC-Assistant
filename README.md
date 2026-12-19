@@ -324,8 +324,8 @@ python -m src.evaluate --use-test-set
 
 Regenerate the README's command-line demo (GIF, SVG and full-ticket preview) and the sample
 ticket from their records. `--refresh` first re-runs `python -m src.pipeline --no-llm --no-store`
-(it needs the NSL-KDD files), and `tests/test_readme_assets.py` checks the assets against the
-records:
+from the repository root (it needs the NSL-KDD files in `data/`), and
+`tests/test_readme_assets.py` checks the assets against the records:
 
 ```bash
 python scripts/generate_readme_assets.py            # from docs/demo_run.json
