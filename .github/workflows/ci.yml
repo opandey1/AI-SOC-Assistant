@@ -58,7 +58,7 @@ jobs:
       # Blocking: fails on any advisory not reviewed and accepted in
       # pip-audit-accepted.txt, and on every run after that list's review-by date.
       # Covers the runtime lock and the locks of the test and browser tools.
-      # See README.md "Dependency advisories" for what is accepted and why.
+      # See "Dependency advisories" in docs/dependencies.md for what is accepted and why.
       - name: Audit dependencies for known vulnerabilities
         run: |
           python -m scripts.audit_dependencies --requirement requirements.txt
@@ -180,7 +180,7 @@ jobs:
 
       # Blocking: fails on any vulnerability with a fix the image can take that is not
       # accepted in image-scan-accepted.txt. Runs even if the smoke test failed, so both
-      # results show. See README.md "Container image checks".
+      # results show. See "Container image checks" in docs/container_checks.md.
       - name: Scan the image for known vulnerabilities
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: >-

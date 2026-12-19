@@ -1,6 +1,6 @@
 # Browser-test tools: CI's Chromium job and local browser runs. requirements-browser.txt
 # is the lock generated from this file, with requirements.txt as a constraint. See
-# "Updating dependencies" in README.md. Never installed in the application image.
+# "Updating dependencies" in docs/dependencies.md. Never installed in the application image.
 playwright==1.63.0
 pytest==9.2.0
 pytest-playwright==0.10.0
