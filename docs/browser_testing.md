@@ -131,12 +131,13 @@ Expand-Archive -LiteralPath outputs/browser-clean-aa3f636.zip -DestinationPath o
 ```
 
 Then, with the tool's working directory set to `outputs/browser-clean-aa3f636`,
-the following invocations ran. Absolute interpreter/output paths are recorded
-because this exported checkout has no virtual environment:
+the following invocations ran. They use the original checkout's interpreter and
+output paths, written as `<repo>` (its absolute path), because this exported
+checkout has no virtual environment:
 
 ```powershell
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\browser-qa-clean' --junitxml 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\browser-qa-clean\junit.xml'
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest --cov --cov-report=term-missing --cov-report=json:../browser-clean-unit-coverage.json --cov-fail-under=70
+& '<repo>\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output '<repo>\outputs\browser-qa-clean' --junitxml '<repo>\outputs\browser-qa-clean\junit.xml'
+& '<repo>\.venv\Scripts\python.exe' -m pytest --cov --cov-report=term-missing --cov-report=json:../browser-clean-unit-coverage.json --cov-fail-under=70
 ```
 
 Focused first runs found test-side selector differences (native combobox values,
@@ -219,7 +220,7 @@ after the human publishes the new commits. No production app/model/review change
 Commands executed from the original repository:
 
 ```powershell
-rg -n 'ERROR at setup|14 passed|AssertionError|Artifact download' 'C:\Users\ojasp\Downloads\job-logs.txt'
+rg -n 'ERROR at setup|14 passed|AssertionError|Artifact download' '<downloads>\job-logs.txt'
 & '.\.venv\Scripts\python.exe' -m pytest browser_tests/test_startup.py --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output outputs/browser-startup-readiness --junitxml outputs/browser-startup-readiness/junit.xml
 & '.\.venv\Scripts\python.exe' -m pytest --cov --cov-report=term-missing --cov-report=json:outputs/browser-hydration-unit-coverage.json --cov-fail-under=70
 & '.\.venv\Scripts\python.exe' -m black --check streamlit_app.py src tests browser_tests scripts
@@ -236,7 +237,7 @@ From the clean export `outputs/browser-hydration-clean`, the browser command use
 the original interpreter and a separate ignored output directory:
 
 ```powershell
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\browser-hydration-qa' --junitxml 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\browser-hydration-qa\junit.xml'
+& '<repo>\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output '<repo>\outputs\browser-hydration-qa' --junitxml '<repo>\outputs\browser-hydration-qa\junit.xml'
 ```
 
 The API check used read-only structured responses:

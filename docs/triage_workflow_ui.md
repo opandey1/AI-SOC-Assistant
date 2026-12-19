@@ -42,7 +42,8 @@ protocols and metrics are unchanged.
 
 ## Commands Executed
 
-From the repository in PowerShell, the main verification commands were:
+From the repository in PowerShell, the main verification commands were (`<skills>` is
+the local skills folder and `<repo>` the repository's absolute path):
 
 ```powershell
 git status --short --branch
@@ -52,7 +53,7 @@ Get-Content -LiteralPath '..\AGENTS.md'
 Get-Content -LiteralPath '..\HANDOFF.md'
 Get-Content -LiteralPath '..\PENDING_ITEMS.md'
 Get-Content -LiteralPath '..\FIGMA_DESIGN_BACKLOG.md'
-& '.\.venv\Scripts\python.exe' C:\Users\ojasp\.agents\skills\developing-with-streamlit\scripts\discover.py --project-dir 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant'
+& '.\.venv\Scripts\python.exe' '<skills>\developing-with-streamlit\scripts\discover.py' --project-dir '<repo>'
 & '.\.venv\Scripts\python.exe' -X utf8 -m streamlit docs st.text_area
 & '.\.venv\Scripts\python.exe' -m pytest tests/test_streamlit_app.py tests/test_ui.py
 & '.\.venv\Scripts\python.exe' -m pytest --cov --cov-report=term-missing --cov-report=json:outputs/triage-qa/coverage.json --cov-fail-under=70

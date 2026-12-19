@@ -182,13 +182,14 @@ dependency pins or CI gate policies were changed. Evolution PDF preserves its
 dated 155-test checkpoint; the current status record and this guide supersede its
 earlier "promotion absent" implementation snapshot.
 
-The following commands were executed from the repository using PowerShell:
+The following commands were executed from the repository using PowerShell
+(`<skills>` is the local skills folder and `<repo>` the repository's absolute path):
 
 ```powershell
 git status --short --branch
 git log -8 --oneline --decorate
 git switch -c codex/candidate-governance
-& '.\.venv\Scripts\python.exe' 'C:\Users\ojasp\.agents\skills\developing-with-streamlit\scripts\discover.py' --project-dir 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant'
+& '.\.venv\Scripts\python.exe' '<skills>\developing-with-streamlit\scripts\discover.py' --project-dir '<repo>'
 & '.\.venv\Scripts\python.exe' -m black streamlit_app.py src tests browser_tests scripts
 & '.\.venv\Scripts\python.exe' -m pytest tests/test_model_registry.py tests/test_retrain.py tests/test_feedback.py tests/test_streamlit_app.py --cov --cov-report=term-missing --cov-report=json:outputs/candidate-focused-coverage.json
 & '.\.venv\Scripts\python.exe' -m pytest tests/test_model_registry.py tests/test_streamlit_app.py
@@ -209,8 +210,8 @@ Clean-export commands used working directory `outputs/candidate-governance-clean
 (selected by the command tool, without changing the owner's checkout):
 
 ```powershell
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest --cov --cov-report=term-missing --cov-report=json:'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\candidate-clean-unit-coverage.json' --cov-fail-under=70
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\candidate-clean-browser' --junitxml 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\candidate-clean-browser\junit.xml'
+& '<repo>\.venv\Scripts\python.exe' -m pytest --cov --cov-report=term-missing --cov-report=json:'<repo>\outputs\candidate-clean-unit-coverage.json' --cov-fail-under=70
+& '<repo>\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output '<repo>\outputs\candidate-clean-browser' --junitxml '<repo>\outputs\candidate-clean-browser\junit.xml'
 ```
 
 Manual source/tracker edits used `apply_patch`; parent trackers are outside Git.

@@ -101,11 +101,12 @@ if (Test-Path -LiteralPath 'outputs\retraining-clean') { throw 'Clean-export des
 ```
 
 With the tool working directory set to `outputs/retraining-clean`, these commands
-use the original interpreter and write ignored reports outside the exported source:
+use the original interpreter (`<repo>` is the original checkout's absolute path) and
+write ignored reports outside the exported source:
 
 ```powershell
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest --cov --cov-report=term-missing --cov-report=json:../retraining-clean-unit-coverage.json --cov-fail-under=70
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\retraining-browser-qa' --junitxml 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\retraining-browser-qa\junit.xml'
+& '<repo>\.venv\Scripts\python.exe' -m pytest --cov --cov-report=term-missing --cov-report=json:../retraining-clean-unit-coverage.json --cov-fail-under=70
+& '<repo>\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output '<repo>\outputs\retraining-browser-qa' --junitxml '<repo>\outputs\retraining-browser-qa\junit.xml'
 ```
 
 The read-only public CI verification used structured API responses:

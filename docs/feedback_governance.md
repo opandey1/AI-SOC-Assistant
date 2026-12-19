@@ -156,13 +156,14 @@ Synthetic fixtures exercise functional correctness, not independent detection qu
 E3 independent benchmarks/rare-class floors, G5 identity and E7/E8 complete replay
 and signed/remote lineage remain open. No Figma nodes or dependency pins changed.
 
-Commands executed from the repository in PowerShell:
+Commands executed from the repository in PowerShell (`<skills>` is the local skills
+folder and `<repo>` the repository's absolute path):
 
 ```powershell
 git status --short --branch
 git log -8 --oneline --decorate
 git switch -c codex/feedback-influence-governance
-& '.\.venv\Scripts\python.exe' 'C:\Users\ojasp\.agents\skills\developing-with-streamlit\scripts\discover.py' --project-dir 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant'
+& '.\.venv\Scripts\python.exe' '<skills>\developing-with-streamlit\scripts\discover.py' --project-dir '<repo>'
 & '.\.venv\Scripts\python.exe' -m black src tests browser_tests streamlit_app.py
 & '.\.venv\Scripts\python.exe' -m pytest tests/test_feedback_policy.py tests/test_feedback.py tests/test_model_registry.py tests/test_retrain.py tests/test_streamlit_app.py -q --disable-warnings
 & '.\.venv\Scripts\python.exe' -m pytest tests/test_model_registry.py tests/test_feedback_policy.py tests/test_streamlit_app.py -q --disable-warnings
@@ -207,8 +208,8 @@ git commit -m "test(browser): wait for live feedback governance controls"
 git archive --format=zip --output=outputs/feedback-governance-final.zip HEAD
 if (Test-Path -LiteralPath 'outputs\feedback-governance-final') { throw 'Clean-export destination already exists.' }
 Expand-Archive -LiteralPath 'outputs\feedback-governance-final.zip' -DestinationPath 'outputs\feedback-governance-final'
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest --override-ini addopts='' -q --cov --cov-report=term-missing --cov-report=json:'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\feedback-clean-unit-coverage.json' --cov-fail-under=70
-& 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\feedback-clean-browser-final' --junitxml 'C:\Users\ojasp\Desktop\project- AI SOC Assistant\AI-SOC-Assistant\outputs\feedback-clean-browser-final\junit.xml'
+& '<repo>\.venv\Scripts\python.exe' -m pytest --override-ini addopts='' -q --cov --cov-report=term-missing --cov-report=json:'<repo>\outputs\feedback-clean-unit-coverage.json' --cov-fail-under=70
+& '<repo>\.venv\Scripts\python.exe' -m pytest browser_tests --browser chromium --tracing retain-on-failure --screenshot only-on-failure --output '<repo>\outputs\feedback-clean-browser-final' --junitxml '<repo>\outputs\feedback-clean-browser-final\junit.xml'
 ```
 
 Read-only result checks used XML/JSON parsers rather than counting text matches:
