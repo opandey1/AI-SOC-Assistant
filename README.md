@@ -389,8 +389,8 @@ requirements*.in, requirements*.txt, Dockerfile, docker-compose.yml, .github/wor
 ## Documentation and Roadmap
 
 - [Current status and verification record](docs/project_status.md): completed work, partial
-  progress and remaining gaps; [long-term implementation record and reproducible
-  commands](docs/LONG_TERM_IMPLEMENTATION.md).
+  progress and remaining gaps; the August 2026 [long-term implementation
+  record](docs/LONG_TERM_IMPLEMENTATION.md), with the commands run then.
 - Diagrams: [architecture](docs/soc_architecture.svg) and [model
   governance](docs/model_governance.svg). Demos: [console
   screenshots](docs/console_screenshots.md); the command-line run's [SVG version](docs/demo.svg)
@@ -403,8 +403,10 @@ requirements*.in, requirements*.txt, Dockerfile, docker-compose.yml, .github/wor
   five-correction policy and is not acceptance evidence.
 - Engineering: [dependencies](docs/dependencies.md), [Docker and image
   checks](docs/container_checks.md), [engineering history](docs/engineering_history.md), the
-  [evolution brief](docs/SOC_Assistant_Evolution.pdf) and the [Colab
-  notebook](notebooks/AI_Powered_SOC_Assistant.ipynb).
+  [evolution brief](docs/SOC_Assistant_Evolution.pdf), a 9 October 2026 snapshot that this
+  README supersedes where they differ, and the [Colab
+  notebook](notebooks/AI_Powered_SOC_Assistant.ipynb), which needs a Python 3.11 or 3.12
+  runtime (Colab's default is now 3.13).
 
 The [Unified SOC roadmap](docs/unified_soc_roadmap.md) places this repository as the explainable
 pre-triage layer of a larger MCP and agentic SOC system, with its Kafka event contract, SHAP

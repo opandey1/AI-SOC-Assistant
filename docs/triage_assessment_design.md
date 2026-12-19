@@ -1,8 +1,11 @@
 # Design: Shadow-Mode Triage Assessment
 
-**Status:** Proposal for review, revision 6 (after Codex's five reviews of 4 December).
-Nothing here is implemented, and nothing changes the model, the review store,
-retraining or rule v1.
+**Status:** Revision 6 (after Codex's five reviews of 4 December), now partly built and
+closed. Phase 0 (queue counts and aging) shipped in PR #22, and decision D8's per-review
+provenance in PR #23. Phase 1 was backtested only (PR #24) and closed by the owner as
+no-ship on 6 December 2026: no ticket is assessed in the console or the database, and
+the `src.triage` command and Phases 2-3 below were not built ([Rollout](#rollout)).
+Nothing here changes the model, retraining or rule v1.
 **Date:** 4 December 2026
 **Deciders:** repository owner; reviewed under `AGENT-PROTOCOL.md`
 **Source:** Elastic Security Labs,

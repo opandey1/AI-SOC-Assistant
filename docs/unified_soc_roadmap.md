@@ -24,7 +24,7 @@ The implemented boundary consists of four durable interfaces:
 1. **Event input:** Kafka JSON envelopes from `src.streaming` carry `event_id`, timestamp, source IP, source name, and the 41 NSL-KDD-shaped model fields.
 2. **Evidence output:** `src.runtime.ConnectionAnalysis` carries the fused verdict, Random Forest class/confidence, calibrated Isolation Forest risk, SHAP drivers, and generated ticket.
 3. **Human verdicts:** `src.feedback` stores tickets idempotently and reviews append-only in SQLite, preserving the latest decision and its audit history.
-4. **Model promotion:** `src.retrain` writes an atomic, versioned `ModelArtifact`; downstream services opt into that artifact explicitly.
+4. **Model promotion:** `src.retrain` saves a versioned, digest-checked candidate bundle in the local model registry (`src.model_registry`). Only an explicit, checked promotion changes the registry's selection, which the console offers as "Retrained" beside its default baseline; streaming uses a model file only when given one (`--model`).
 
 ## Delivery Sequence
 
