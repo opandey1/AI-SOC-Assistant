@@ -1,165 +1,212 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="980" height="1360" viewBox="0 0 980 1360" role="img" aria-labelledby="ttl dsc">
-<title id="ttl">AI-Powered SOC Assistant — system architecture</title>
-<desc id="dsc">Six-stage pipeline: NSL-KDD ingestion, feature engineering, parallel Random Forest and Isolation Forest detection with score fusion, a normal-traffic early exit and the MITRE ATT&amp;CK family mapping, SHAP explainability, a LangGraph ReAct agent running locally with optional external LLM and threat-intel calls across a host boundary, and a six-section incident ticket. Headline metrics report the KDDTest+ novel-variant split.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1992" viewBox="0 0 1000 1992" role="img" aria-labelledby="ttl dsc">
+<title id="ttl">AI-Powered SOC Assistant: application architecture</title>
+<desc id="dsc">Architecture of the AI-Powered SOC Assistant. Three entry points share one inference runtime: the command-line pipeline, the Streamlit analyst console with its Triage, Review queue and Model workspaces, and the streaming command line. Inputs are a dataset row, a validated JSON record, a delayed dataset replay or validated Kafka events. The runtime preprocesses each record; a supervised Random Forest predicts its class and an unsupervised Isolation Forest scores its anomaly risk; both outputs feed both the alert rule and the fused confidence. A connection alerts if the Random Forest class is not normal or the Isolation Forest risk is at least the configured threshold, 0.7 by default. The weighted fused confidence is reported but does not decide. Scoring uses a fitted baseline, the console&#x27;s registry-selected model or a trusted model file supplied to the streaming command. Training saves a candidate without changing the registry selection; operators can promote a candidate or roll back, which changes only that selection. The streaming publish command only sends dataset rows to Kafka. SHAP explains the Random Forest class, not the Isolation Forest. A cleared connection produces no ticket and is not stored. An alert gets a deterministic template ticket, or an optional LangGraph agent ticket that is checked and falls back to the template; external model providers and threat-intelligence lookups leave the host only when configured. Alert tickets, append-only analyst reviews and their provenance live in a local SQLite database used by the Review queue, queue health and model operations. Headline scores are Random Forest classification results on benchmark files, not end-to-end detection: 99.88% accuracy on the in-distribution hold-out, 74.40% on the KDDTest+ cross-distribution split and 58.89% on the seven-feature UNSW-NB15 transfer.</desc>
 <defs>
 <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="#9ba0b5"></path></marker>
 <marker id="arrA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="#5d5294"></path></marker>
 <linearGradient id="fade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b5abfc" stop-opacity="0"></stop><stop offset="0.055" stop-color="#b5abfc" stop-opacity="0.5"></stop><stop offset="0.945" stop-color="#b5abfc" stop-opacity="0.5"></stop><stop offset="1" stop-color="#b5abfc" stop-opacity="0"></stop></linearGradient>
 </defs>
-<rect width="980" height="1360" fill="#161826"></rect>
-<text x="40" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="29" font-weight="500" fill="#e9e9ed">AI-Powered SOC Assistant</text>
-<text x="40" y="78" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#9ba0b5">Explainable intrusion triage — one NSL-KDD connection record in, an analyst-ready incident ticket out.</text>
-<rect x="40" y="97" width="900" height="1" fill="url(#fade)"></rect>
-<text x="40" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10" fill="#b5abfc" letter-spacing="0.09em">KDDTest+ · NOVEL ATTACK VARIANTS</text>
-<text x="40" y="158" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="31" font-weight="500" fill="#d2cefd">74.40%</text>
-<text x="40" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">accuracy</text>
-<text x="168" y="158" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="31" font-weight="500" fill="#d2cefd">0.5149</text>
-<text x="168" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">macro F1</text>
-<line x1="300" y1="112" x2="300" y2="180" stroke="#2e3350" stroke-width="1"></line>
-<text x="332" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10" fill="#8a8fa3" letter-spacing="0.09em">KDDTrain+ 80/20 HOLD-OUT · IN-DISTRIBUTION</text>
-<text x="332" y="158" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="24" font-weight="500" fill="#9ba0b5">99.88%</text>
-<text x="332" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">accuracy</text>
-<text x="460" y="158" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="24" font-weight="500" fill="#9ba0b5">0.9655</text>
-<text x="460" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">macro F1</text>
-<text x="40" y="198" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8fa3">The hold-out split shares attack variants across both folds; KDDTest+ deliberately withholds them. The lower pair is the number that generalises.</text>
-<rect x="40" y="226" width="600" height="106" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
-<text x="56" y="252" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#b5abfc">01</text>
-<text x="86" y="252" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#e9e9ed">Data ingestion</text>
-<text x="624" y="252" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end">src/ingest.py</text>
-<rect x="56" y="268" width="181" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="68" y="287" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">NSL-KDD flow records</text>
-<text x="68" y="303" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">KDDTrain+ · KDDTest+</text>
-<rect x="249" y="268" width="181" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="261" y="287" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Attack-family mapping</text>
-<text x="261" y="303" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">40 labels → 5 families</text>
-<rect x="442" y="268" width="182" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="454" y="287" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Feature split</text>
-<text x="454" y="303" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">protocol · service · flag</text>
-<line x1="146" y1="342" x2="146" y2="364" stroke="#9ba0b5" stroke-width="2" marker-end="url(#arr)"></line>
-<text x="162" y="359" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8fa3">Labelled connection records · 41 raw features</text>
-<rect x="40" y="376" width="600" height="106" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
-<text x="56" y="402" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#b5abfc">02</text>
-<text x="86" y="402" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#e9e9ed">Feature engineering</text>
-<text x="624" y="402" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end">src/preprocess.py</text>
-<rect x="56" y="418" width="181" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="68" y="437" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">OneHotEncoder</text>
-<text x="68" y="453" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">handle_unknown=&#39;ignore&#39;</text>
-<rect x="249" y="418" width="181" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="261" y="437" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">StandardScaler</text>
-<text x="261" y="453" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">fit on the training fold</text>
-<rect x="442" y="418" width="182" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="454" y="437" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Random oversampling</text>
-<text x="454" y="453" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">exact rows, train only</text>
-<line x1="146" y1="492" x2="146" y2="514" stroke="#9ba0b5" stroke-width="2" marker-end="url(#arr)"></line>
-<text x="162" y="509" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8fa3">Scaled, class-balanced feature vectors</text>
-<rect x="40" y="526" width="600" height="274" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
-<text x="56" y="552" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#b5abfc">03</text>
-<text x="86" y="552" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#e9e9ed">Dual detection</text>
-<text x="624" y="552" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end">src/train.py</text>
-<rect x="56" y="568" width="278" height="64" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="68" y="588" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Random Forest — supervised</text>
-<text x="68" y="605" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">200 trees · depth 25 · balanced</text>
-<text x="68" y="621" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">Predicts the attack family</text>
-<rect x="346" y="568" width="278" height="64" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="358" y="588" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Isolation Forest — unsupervised</text>
-<text x="358" y="605" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">200 trees · contamination 0.05</text>
-<text x="358" y="621" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">Fit on normal traffic only</text>
-<rect x="56" y="646" width="568" height="44" rx="6" fill="#2b2741" stroke="#5d5294" stroke-width="1"></rect>
-<text x="70" y="665" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#d2cefd">Score fusion</text>
-<text x="70" y="681" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#9ba0b5">0.6 × RF anomaly confidence + 0.4 × IF risk · alert if RF class ≠ normal OR IF risk ≥ 0.7</text>
-<path d="M624 668 H668" stroke="#5d5294" stroke-width="1.25" stroke-dasharray="7 5" marker-end="url(#arrA)" fill="none"></path>
-<rect x="680" y="646" width="220" height="44" rx="6" fill="#1c1f31" stroke="#2e3350" stroke-width="1"></rect>
-<text x="692" y="664" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#9ba0b5">No ticket: RF normal AND</text>
-<text x="692" y="680" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#9ba0b5">IF risk below threshold</text>
-<rect x="56" y="708" width="568" height="1" fill="#2e3350"></rect>
-<text x="56" y="726" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8fa3">The Random Forest verdict, in MITRE ATT&amp;CK terms</text>
-<rect x="56" y="734" width="107" height="48" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="66" y="752" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#d2cefd">normal</text>
-<text x="66" y="766" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#edeff7">Benign</text>
-<text x="66" y="778" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10" fill="#9ba0b5">baseline</text>
-<rect x="171" y="734" width="107" height="48" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="181" y="752" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#d2cefd">dos</text>
-<text x="181" y="766" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#edeff7">Impact</text>
-<text x="181" y="778" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10" fill="#9ba0b5">TA0040</text>
-<rect x="286" y="734" width="107" height="48" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="296" y="752" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#d2cefd">probe</text>
-<text x="296" y="766" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#edeff7">Discovery</text>
-<text x="296" y="778" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10" fill="#9ba0b5">TA0007</text>
-<rect x="401" y="734" width="107" height="48" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="411" y="752" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#d2cefd">r2l</text>
-<text x="411" y="766" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#edeff7">Initial Access</text>
-<text x="411" y="778" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10" fill="#9ba0b5">TA0001</text>
-<rect x="516" y="734" width="108" height="48" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="526" y="752" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="12" font-weight="500" fill="#d2cefd">u2r</text>
-<text x="526" y="766" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#edeff7">Priv. Escalation</text>
-<text x="526" y="778" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10" fill="#9ba0b5">TA0004</text>
-<line x1="146" y1="810" x2="146" y2="832" stroke="#9ba0b5" stroke-width="2" marker-end="url(#arr)"></line>
-<text x="162" y="827" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8fa3">Attack family · anomaly score · fused confidence</text>
-<rect x="40" y="844" width="600" height="106" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
-<text x="56" y="870" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#b5abfc">04</text>
-<text x="86" y="870" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#e9e9ed">SHAP explainability</text>
-<text x="624" y="870" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end">src/explain.py</text>
-<rect x="56" y="886" width="181" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="68" y="905" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">TreeExplainer</text>
-<text x="68" y="921" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">per-class SHAP values</text>
-<rect x="249" y="886" width="181" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="261" y="905" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Top-8 drivers</text>
-<text x="261" y="921" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">ranked by |SHAP|</text>
-<rect x="442" y="886" width="182" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="454" y="905" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Real network values</text>
-<text x="454" y="921" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">unscaled, not z-scores</text>
-<line x1="146" y1="960" x2="146" y2="982" stroke="#9ba0b5" stroke-width="2" marker-end="url(#arr)"></line>
-<text x="162" y="977" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8fa3">JSON evidence bundle</text>
-<rect x="40" y="994" width="600" height="106" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
-<text x="56" y="1020" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#b5abfc">05</text>
-<text x="86" y="1020" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#e9e9ed">LangGraph ReAct agent</text>
-<text x="624" y="1020" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end">src/agent.py</text>
-<rect x="56" y="1036" width="278" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="68" y="1055" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Ollama — mistral</text>
-<text x="68" y="1071" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">default provider, runs on the host</text>
-<rect x="346" y="1036" width="278" height="46" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="358" y="1055" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#edeff7">Template mode</text>
-<text x="358" y="1071" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#9ba0b5">--no-llm, deterministic ticket</text>
-<text x="680" y="978" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10" fill="#8a8fa3" letter-spacing="0.08em">OPTIONAL · LEAVES THE HOST</text>
-<line x1="664" y1="1013" x2="664" y2="1181" stroke="#5d5294" stroke-width="1" stroke-dasharray="7 5"></line>
-<path d="M624 1047 H664" stroke="#5d5294" stroke-width="1" stroke-dasharray="7 5" fill="none"></path>
-<rect x="680" y="990" width="260" height="46" rx="6" fill="#1c1f31" stroke="#2e3350" stroke-width="1" stroke-dasharray="5 4"></rect>
-<text x="692" y="1009" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#edeff7">Anthropic Claude API</text>
-<text x="692" y="1025" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">swap-in ticket generation</text>
-<path d="M664 1013 H674" stroke="#5d5294" stroke-width="1" stroke-dasharray="7 5" fill="none" marker-end="url(#arrA)"></path>
-<rect x="680" y="1046" width="260" height="46" rx="6" fill="#1c1f31" stroke="#2e3350" stroke-width="1" stroke-dasharray="5 4"></rect>
-<text x="692" y="1065" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#edeff7">OpenAI GPT-4o API</text>
-<text x="692" y="1081" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">swap-in ticket generation</text>
-<path d="M664 1069 H674" stroke="#5d5294" stroke-width="1" stroke-dasharray="7 5" fill="none" marker-end="url(#arrA)"></path>
-<rect x="680" y="1102" width="260" height="46" rx="6" fill="#1c1f31" stroke="#2e3350" stroke-width="1" stroke-dasharray="5 4"></rect>
-<text x="692" y="1121" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#edeff7">AbuseIPDB</text>
-<text x="692" y="1137" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">agent tool — IP reputation</text>
-<path d="M664 1125 H674" stroke="#5d5294" stroke-width="1" stroke-dasharray="7 5" fill="none" marker-end="url(#arrA)"></path>
-<rect x="680" y="1158" width="260" height="46" rx="6" fill="#1c1f31" stroke="#2e3350" stroke-width="1" stroke-dasharray="5 4"></rect>
-<text x="692" y="1177" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#edeff7">NIST NVD</text>
-<text x="692" y="1193" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">agent tool — CVE lookup</text>
-<path d="M664 1181 H674" stroke="#5d5294" stroke-width="1" stroke-dasharray="7 5" fill="none" marker-end="url(#arrA)"></path>
-<line x1="646" y1="964" x2="646" y2="1220" stroke="#5d5294" stroke-width="1"></line>
-<text transform="translate(640 1092) rotate(-90)" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="10" fill="#8a8fa3" text-anchor="middle" letter-spacing="0.1em">HOST BOUNDARY</text>
-<line x1="146" y1="1110" x2="146" y2="1132" stroke="#9ba0b5" stroke-width="2" marker-end="url(#arr)"></line>
-<text x="162" y="1127" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8fa3">Ticket-only output, guard-railed against raw SHAP floats</text>
-<rect x="40" y="1144" width="600" height="138" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
-<text x="56" y="1170" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#b5abfc">06</text>
-<text x="86" y="1170" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500" fill="#e9e9ed">Incident ticket</text>
-<text x="624" y="1170" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end">docs/sample_ticket.md</text>
-<rect x="56" y="1186" width="181" height="34" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="68" y="1207" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#edeff7">1  Incident summary</text>
-<rect x="249" y="1186" width="181" height="34" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="261" y="1207" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#edeff7">2  Attack classification</text>
-<rect x="442" y="1186" width="182" height="34" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="454" y="1207" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#edeff7">3  Why flagged — evidence</text>
-<rect x="56" y="1230" width="181" height="34" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="68" y="1251" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#edeff7">4  Containment steps</text>
-<rect x="249" y="1230" width="181" height="34" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="261" y="1251" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#edeff7">5  Splunk SPL queries</text>
-<rect x="442" y="1230" width="182" height="34" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
-<text x="454" y="1251" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#edeff7">6  Escalation P1 / P2 / P3</text>
-<rect x="40" y="1302" width="900" height="1" fill="url(#fade)"></rect>
-<text x="40" y="1326" font-family="Inter, -apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="11" fill="#9ba0b5">github.com/opandey1/AI-SOC-Assistant</text>
-<text x="940" y="1326" font-family="ui-monospace, SFMono-Regular, &#39;SF Mono&#39;, Menlo, Consolas, monospace" font-size="11" fill="#8a8fa3" text-anchor="end">NSL-KDD · MIT License · python -m src.pipeline</text>
+<rect width="1000" height="1992" fill="#161826"></rect>
+<text x="40" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="29" fill="#e9e9ed" font-weight="500">AI-Powered SOC Assistant</text>
+<text x="40" y="80" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#9ba0b5">Explainable, local-first SOC triage: NSL-KDD-shaped connections in, analyst-ready incident tickets out.</text>
+<text x="40" y="99" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#9ba0b5">Training saves a candidate without changing the registry selection. Operators can promote a candidate or roll back.</text>
+<rect x="40" y="116" width="920" height="1" fill="url(#fade)"></rect>
+<text x="40" y="144" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10" fill="#b5abfc" letter-spacing="0.09em">HEADLINE SCORES · RANDOM FOREST CLASSIFICATION, NOT END-TO-END DETECTION</text>
+<text x="40" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#e9e9ed" font-weight="500">KDDTrain+ hold-out · in-distribution</text>
+<text x="40" y="207" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="27" fill="#d2cefd" font-weight="500" class="mono">99.88%</text>
+<text x="158" y="207" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="27" fill="#d2cefd" font-weight="500" class="mono">0.9655</text>
+<text x="40" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">accuracy</text>
+<text x="158" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">macro F1</text>
+<text x="40" y="244" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" class="mono">25,195 rows · python -m src.evaluate</text>
+<text x="360.667" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#e9e9ed" font-weight="500">KDDTest+ · cross-distribution</text>
+<text x="360.667" y="207" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="27" fill="#d2cefd" font-weight="500" class="mono">74.40%</text>
+<text x="478.667" y="207" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="27" fill="#d2cefd" font-weight="500" class="mono">0.5149</text>
+<text x="360.667" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">accuracy</text>
+<text x="478.667" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">macro F1</text>
+<text x="360.667" y="244" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" class="mono">22,544 rows · src.evaluate --use-test-set</text>
+<line x1="346.667" y1="161" x2="346.667" y2="249" stroke="#2e3350" stroke-width="1"></line>
+<text x="667.333" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#e9e9ed" font-weight="500">UNSW-NB15 · seven-feature transfer</text>
+<text x="667.333" y="207" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="27" fill="#d2cefd" font-weight="500" class="mono">58.89%</text>
+<text x="785.333" y="207" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="27" fill="#d2cefd" font-weight="500" class="mono">0.1602</text>
+<text x="667.333" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">accuracy</text>
+<text x="785.333" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" letter-spacing="0.05em">macro F1</text>
+<text x="667.333" y="244" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" class="mono">63,461 rows · python -m src.validate_unsw</text>
+<line x1="653.333" y1="161" x2="653.333" y2="249" stroke="#2e3350" stroke-width="1"></line>
+<text x="40" y="272" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Five classes: normal and four attack families. KDDTest+ holds attack variants that training never saw; the hold-out shares variants with training;</text>
+<text x="40" y="290" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">UNSW-NB15 is a different capture that shares only seven features. None of these measures the fused alert or production traffic.</text>
+<text x="40" y="328" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10" fill="#b5abfc" letter-spacing="0.09em">ENTRY POINTS</text>
+<rect x="40" y="340" width="296" height="163.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="54" y="369.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Command line</text>
+<text x="322" y="369.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/pipeline.py</text>
+<text x="54" y="388.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="12" fill="#9ba0b5" class="mono">python -m src.pipeline</text>
+<text x="54" y="411.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Scores one evaluation row and prints the</text>
+<text x="54" y="428.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">verdict and ticket. Tickets use Ollama by</text>
+<text x="54" y="445.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">default, or the template with --no-llm.</text>
+<rect x="352" y="340" width="296" height="163.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="366" y="369.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Analyst console</text>
+<text x="634" y="369.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">streamlit_app.py</text>
+<text x="366" y="388.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="12" fill="#9ba0b5" class="mono">streamlit run streamlit_app.py</text>
+<text x="366" y="411.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Triage, Review queue and Model</text>
+<text x="366" y="428.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">workspaces. Tickets use the template by</text>
+<text x="366" y="445.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">default; Ollama, OpenAI or Anthropic can</text>
+<text x="366" y="462.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">be chosen.</text>
+<rect x="664" y="340" width="296" height="163.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="678" y="369.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Streaming</text>
+<text x="946" y="369.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/streaming.py</text>
+<text x="678" y="388.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="12" fill="#9ba0b5" class="mono">python -m src.streaming</text>
+<text x="678" y="411.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">replay and consume score each event;</text>
+<text x="678" y="428.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">tickets use the template by default, and</text>
+<text x="678" y="445.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">--model loads a trusted saved model file.</text>
+<text x="678" y="468.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">publish only sends dataset rows to Kafka:</text>
+<text x="678" y="485.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">no scoring, no ticket.</text>
+<path d="M188 505.5 L188 527.5" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<path d="M500 505.5 L500 527.5" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<path d="M812 505.5 L812 527.5" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<text x="40" y="535.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10" fill="#b5abfc" letter-spacing="0.09em">INPUTS</text>
+<rect x="40" y="547.5" width="221" height="118.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="54" y="571.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="9.5" fill="#b5abfc" letter-spacing="0.08em">CLI · CONSOLE</text>
+<text x="54" y="595" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Dataset row</text>
+<text x="54" y="614" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">A row of the evaluation file,</text>
+<text x="54" y="631" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">chosen by index.</text>
+<rect x="273" y="547.5" width="221" height="118.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="287" y="571.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="9.5" fill="#b5abfc" letter-spacing="0.08em">CONSOLE</text>
+<text x="287" y="595" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">JSON record</text>
+<text x="287" y="614" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">One NSL-KDD-shaped record;</text>
+<text x="287" y="631" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">fields, values and source IP are</text>
+<text x="287" y="648" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">validated.</text>
+<rect x="506" y="547.5" width="221" height="118.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="520" y="571.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="9.5" fill="#b5abfc" letter-spacing="0.08em">CONSOLE · STREAMING</text>
+<text x="520" y="595" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Delayed replay</text>
+<text x="520" y="614" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Dataset rows at a fixed interval.</text>
+<text x="520" y="631" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Not live network telemetry.</text>
+<rect x="739" y="547.5" width="221" height="118.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="753" y="571.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="9.5" fill="#b5abfc" letter-spacing="0.08em">STREAMING</text>
+<text x="753" y="595" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Kafka consumer</text>
+<text x="753" y="614" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Validated events from a topic.</text>
+<text x="753" y="631" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">The console does not</text>
+<text x="753" y="648" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">subscribe.</text>
+<path d="M500 668 L500 696" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<text x="510" y="686" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">one connection record at a time</text>
+<rect x="40" y="702" width="920" height="616" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
+<text x="56" y="732" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="15" fill="#e9e9ed" font-weight="500">Shared inference runtime</text>
+<text x="944" y="732" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/runtime.py</text>
+<text x="56" y="750" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Promotion governs the registry selection. Scoring uses a fitted baseline, the console&#x27;s selected artifact, or a trusted model file supplied to</text>
+<text x="56" y="768" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">streaming with --model. The baseline is fitted from the NSL-KDD files once per command-line or streaming run, and on the console&#x27;s first analysis,</text>
+<text x="56" y="786" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">then cached.</text>
+<rect x="56" y="802" width="888" height="66.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="70" y="831.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Preprocess</text>
+<text x="930" y="831.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/preprocess.py</text>
+<text x="70" y="850.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">One-hot categories and a StandardScaler, fitted on the training split.</text>
+<path d="M274 870.5 L274 892.5" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<path d="M726 870.5 L726 892.5" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<rect x="56" y="898.5" width="436" height="83.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="70" y="928" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Random Forest · supervised</text>
+<text x="478" y="928" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/train.py</text>
+<text x="70" y="947" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Predicts the class: normal, dos, probe, r2l or u2r.</text>
+<rect x="508" y="898.5" width="436" height="83.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="522" y="928" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Isolation Forest · unsupervised</text>
+<text x="930" y="928" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/train.py</text>
+<text x="522" y="947" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Scores anomaly risk from 0 to 1. Fit on the training split&#x27;s normal</text>
+<text x="522" y="964" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">rows, or on all rows if there are none.</text>
+<line x1="274" y1="982" x2="274" y2="1006" stroke="#9ba0b5" stroke-width="1"></line>
+<line x1="726" y1="982" x2="726" y2="1006" stroke="#9ba0b5" stroke-width="1"></line>
+<line x1="274" y1="1006" x2="726" y2="1006" stroke="#9ba0b5" stroke-width="1"></line>
+<text x="500" y="998" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3" text-anchor="middle">RF class and P(not normal) · IF risk</text>
+<path d="M274 1006 L274 1028" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<path d="M726 1006 L726 1028" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<rect x="56" y="1034" width="436" height="123.5" rx="6" fill="#2b2741" stroke="#5d5294" stroke-width="1"></rect>
+<text x="70" y="1063.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Alert rule</text>
+<text x="70" y="1082.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Alert if the RF class is not normal OR the IF risk is at least the</text>
+<text x="70" y="1099.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">threshold, 0.7 by default.</text>
+<text x="70" y="1122.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">The reason is recorded: random_forest, isolation_forest or both.</text>
+<text x="70" y="1139.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">The Isolation Forest alone can flag traffic the RF calls normal.</text>
+<rect x="508" y="1034" width="436" height="123.5" rx="6" fill="#1c1f31" stroke="#2e3350" stroke-width="1" stroke-dasharray="5 4"></rect>
+<text x="522" y="1063.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Fused confidence</text>
+<text x="522" y="1082.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">0.6 × P(RF not normal) + 0.4 × IF risk.</text>
+<text x="522" y="1105.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Shown with the verdict and in the review queue. It does not decide</text>
+<text x="522" y="1122.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">the alert.</text>
+<path d="M274 1157.5 L274 1195.5" fill="none" stroke="#5d5294" stroke-width="1.2" marker-end="url(#arrA)"></path>
+<text x="282" y="1185.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">alert</text>
+<path d="M432 1157.5 L432 1175.5 L726 1175.5 L726 1195.5" fill="none" stroke="#9ba0b5" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#arr)"></path>
+<text x="734" y="1185.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">no alert</text>
+<rect x="56" y="1201.5" width="436" height="100.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="70" y="1231" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">SHAP evidence</text>
+<text x="478" y="1231" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/explain.py</text>
+<text x="70" y="1250" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">TreeExplainer on the Random Forest: the top drivers of the RF</text>
+<text x="70" y="1267" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">class, with real feature values. It does not explain the Isolation</text>
+<text x="70" y="1284" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Forest.</text>
+<rect x="508" y="1201.5" width="436" height="100.5" rx="6" fill="#18262a" stroke="#2f6b55" stroke-width="1"></rect>
+<text x="522" y="1231" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#8fdcbf" font-weight="600">Cleared: no ticket</text>
+<text x="522" y="1250" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Nothing is stored and no ticket is written. The console still explains</text>
+<text x="522" y="1267" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">the verdict; the CLI and streaming skip SHAP here.</text>
+<path d="M274 1318 L274 1352" fill="none" stroke="#5d5294" stroke-width="1.2" marker-end="url(#arrA)"></path>
+<text x="282" y="1338" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">evidence bundle (JSON)</text>
+<rect x="40" y="1358" width="668" height="236.5" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
+<text x="730" y="1372" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10" fill="#b5abfc" letter-spacing="0.09em">OPTIONAL · LEAVES THE HOST</text>
+<rect x="730" y="1384" width="230" height="36" rx="6" fill="#1c1f31" stroke="#5d5294" stroke-width="1" stroke-dasharray="5 4"></rect>
+<text x="741" y="1409" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#edeff7" font-weight="600">OpenAI API · agent model</text>
+<rect x="730" y="1428" width="230" height="36" rx="6" fill="#1c1f31" stroke="#5d5294" stroke-width="1" stroke-dasharray="5 4"></rect>
+<text x="741" y="1453" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#edeff7" font-weight="600">Anthropic API · agent model</text>
+<rect x="730" y="1472" width="230" height="36" rx="6" fill="#1c1f31" stroke="#5d5294" stroke-width="1" stroke-dasharray="5 4"></rect>
+<text x="741" y="1497" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#edeff7" font-weight="600">AbuseIPDB · IP reputation tool</text>
+<rect x="730" y="1516" width="230" height="36" rx="6" fill="#1c1f31" stroke="#5d5294" stroke-width="1" stroke-dasharray="5 4"></rect>
+<text x="741" y="1541" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#edeff7" font-weight="600">NIST NVD · CVE lookup tool</text>
+<text x="56" y="1388" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="15" fill="#e9e9ed" font-weight="500">Incident ticket</text>
+<text x="692" y="1388" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/agent.py</text>
+<rect x="56" y="1404" width="310" height="174.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="70" y="1433.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Deterministic template</text>
+<text x="70" y="1452.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Always built first: summary, classification,</text>
+<text x="70" y="1469.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">evidence, containment, Splunk SPL queries</text>
+<text x="70" y="1486.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">and escalation.</text>
+<text x="70" y="1509.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">The ticket whenever the provider is the</text>
+<text x="70" y="1526.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">template.</text>
+<rect x="382" y="1404" width="310" height="174.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="396" y="1433.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Optional LangGraph agent</text>
+<text x="396" y="1452.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">A tool-calling loop on Ollama (local by</text>
+<text x="396" y="1469.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">default), OpenAI or Anthropic. Threat-intel</text>
+<text x="396" y="1486.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">tools only when</text>
+<text x="396" y="1503.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">SOC_ENABLE_THREAT_INTEL is set.</text>
+<text x="396" y="1526.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Checked against the template&#x27;s sections,</text>
+<text x="396" y="1543.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">classification and evidence; any error or</text>
+<text x="396" y="1560.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">rejection falls back to the template.</text>
+<line x1="719" y1="1358" x2="719" y2="1594.5" stroke="#5d5294" stroke-width="1" stroke-dasharray="7 5"></line>
+<path d="M692 1434 L726 1434" fill="none" stroke="#9ba0b5" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#arr)"></path>
+<path d="M374 1594.5 L374 1628.5" fill="none" stroke="#5d5294" stroke-width="1.2" marker-end="url(#arrA)"></path>
+<text x="382" y="1614.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">alert ticket, either kind</text>
+<rect x="40" y="1634.5" width="920" height="298" rx="8" fill="#1a1c2e" stroke="#2e3350" stroke-width="1"></rect>
+<text x="56" y="1664.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="15" fill="#e9e9ed" font-weight="500">Review store · SQLite</text>
+<text x="944" y="1664.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">state/soc_feedback.db · src/feedback.py</text>
+<text x="56" y="1682.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">The command line, streaming and the console write alert tickets to this file by default (--no-store skips it). Cleared connections never reach it.</text>
+<rect x="56" y="1698.5" width="285.333" height="83.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="70" y="1728" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Alert tickets</text>
+<text x="70" y="1747" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Verdict, scores, evidence, raw record and</text>
+<text x="70" y="1764" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">ticket text, with the model version.</text>
+<rect x="357.333" y="1698.5" width="285.333" height="83.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="371.333" y="1728" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Append-only reviews</text>
+<text x="371.333" y="1747" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Disposition, corrected class and analyst.</text>
+<text x="371.333" y="1764" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Nothing is overwritten.</text>
+<rect x="658.667" y="1698.5" width="285.333" height="83.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="672.667" y="1728" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Review provenance</text>
+<text x="672.667" y="1747" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Whether the class was chosen explicitly,</text>
+<text x="672.667" y="1764" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">and the writer version.</text>
+<path d="M500 1784 L500 1810" fill="none" stroke="#9ba0b5" stroke-width="1.2" marker-end="url(#arr)"></path>
+<text x="510" y="1800" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="10.5" fill="#8a8fa3">used in the console</text>
+<rect x="56" y="1816" width="285.333" height="100.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="70" y="1845.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Review queue</text>
+<text x="70" y="1864.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Each analyst records a disposition and,</text>
+<text x="70" y="1881.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">for a false positive, an explicit corrected</text>
+<text x="70" y="1898.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">class.</text>
+<rect x="357.333" y="1816" width="285.333" height="100.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="371.333" y="1845.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Queue health</text>
+<text x="628.667" y="1845.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="10.5" fill="#8a8fa3" text-anchor="end" class="mono">src/queue_health.py</text>
+<text x="371.333" y="1864.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Read-only counts and ages of the backlog</text>
+<text x="371.333" y="1881.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">by class. No label-based rates.</text>
+<rect x="658.667" y="1816" width="285.333" height="100.5" rx="6" fill="#20233a" stroke="#2e3350" stroke-width="1"></rect>
+<text x="672.667" y="1845.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="13.5" fill="#edeff7" font-weight="600">Model operations</text>
+<text x="672.667" y="1864.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">Consensus cohort, candidate, v1 gate and</text>
+<text x="672.667" y="1881.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">explicit promotion: see</text>
+<text x="672.667" y="1898.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="12" fill="#9ba0b5">docs/model_governance.svg.</text>
+<rect x="40" y="1950.5" width="920" height="1" fill="url(#fade)"></rect>
+<text x="40" y="1970.5" font-family="Inter, -apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Helvetica, Arial, sans-serif" font-size="11" fill="#8a8fa3">github.com/opandey1/AI-SOC-Assistant</text>
+<text x="960" y="1970.5" font-family="ui-monospace, SFMono-Regular, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace" font-size="11" fill="#8a8fa3" text-anchor="end" class="mono">NSL-KDD · MIT License</text>
 </svg>

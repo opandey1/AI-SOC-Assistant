@@ -608,7 +608,7 @@ Dockerfile, docker-compose.yml
 ## Demo Artifacts
 
 - [Long-term implementation record and reproducible commands](docs/LONG_TERM_IMPLEMENTATION.md)
-- [Architecture diagram](docs/soc_architecture.svg)
+- [Architecture diagram](docs/soc_architecture.svg) and [model governance diagram](docs/model_governance.svg)
 - [Animated pipeline demo](docs/demo.gif) and [lightweight SVG version](docs/demo.svg)
 - [Analyst console screenshot](docs/console_triage.png)
 - [Generated ticket preview](docs/ticket_preview.png)
