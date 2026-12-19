@@ -1,0 +1,30 @@
+# Console Screenshots
+
+The six `console_*.png` images in this folder are real renders of the Streamlit console at
+commit `ed3183f`, taken in Chromium at 1440 px in one session on a synthetic demonstration
+workspace. They illustrate the workflow; they are not measured results.
+
+- **Data.** 311 synthetic training rows and 52 synthetic test rows in the NSL-KDD format, not
+  the NSL-KDD files. Source addresses come from the 192.0.2.0/24 documentation range, and the
+  analysts are `analyst-a` and `analyst-b`.
+- **Staged.** The second analyst's agreeing labels were written directly to the review store,
+  on ticket #17 and twice on each of tickets #12-#16, so that six tickets reach consensus.
+  The queue-health ages come from ticket and review times moved into the last six hours, with
+  ticket #5 marked as needing investigation.
+- **Candidate figures.** Candidate `9994a673`'s 95.05% macro F1 (+6.49 pp over the baseline),
+  and the 6 of 6 corrected rows it classifies as corrected (the baseline: 0 of 6), are
+  measured on the synthetic test file, which contains those six rows (test rows 0-5). They
+  show the workflow, not an independent improvement.
+- **Protocol tiles.** The evaluation protocol figures (58.89%, 74.40% and 99.88%) are the
+  app's published baseline results, separate from this workspace and from the candidate.
+
+| Image | What it shows | SHA-256, first 12 |
+|---|---|---|
+| `console_triage.png` | A SYN flood flagged as DoS: RF class, SHAP drivers and ticket #1 | `9c362a7a31b9` |
+| `console_cleared.png` | Web traffic cleared, with no ticket | `e8670f362bdf` |
+| `console_replay.png` | A delayed replay of test rows 40-51: ten alerts stored, two rows cleared | `6a24663194b0` |
+| `console_review.png` | Ticket #17 drafted as a false positive, corrected to NORMAL | `6fe2f35401d8` |
+| `console_model_ops.png` | Candidate `9994a673` saved and compared; nothing promoted | `46fad8608395` |
+| `console_queue_health.png` | Ten unreviewed tickets by class and age, with staged times | `13b85a1f6ddd` |
+
+The capture script and its manifest are local working files, kept outside this repository.
