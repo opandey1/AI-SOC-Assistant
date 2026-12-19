@@ -217,7 +217,7 @@ Black (41 files), flake8, `pip check` and diff checks passed. Local verification
 Python 3.13.14, outside supported CI; corrected Linux CI still needs verification
 after the human publishes the new commits. No production app/model/review changes.
 
-Commands executed from the original repository:
+Commands executed from the original repository (`<downloads>` is the absolute path of the folder the CI job log was downloaded to):
 
 ```powershell
 rg -n 'ERROR at setup|14 passed|AssertionError|Artifact download' '<downloads>\job-logs.txt'
