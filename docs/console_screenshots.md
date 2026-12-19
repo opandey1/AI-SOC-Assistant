@@ -27,5 +27,24 @@ workspace. They illustrate the workflow; they are not measured results.
 | `console_review.png` | Ticket #17 drafted as a false positive, corrected to NORMAL | `6fe2f35401d8` |
 | `console_model_ops.png` | Candidate `9994a673` saved and compared; nothing promoted | `46fad8608395` |
 | `console_queue_health.png` | Ten unreviewed tickets by class and age, with staged times | `13b85a1f6ddd` |
+| `console_walkthrough.gif` | Five captioned frames from a later session (see below) | `0b5abf9ba4e7` |
+
+## Walkthrough Animation
+
+`console_walkthrough.gif` comes from a later run of the same capture script, at commit
+`425dbb5`, whose application code is the same. It used the same kind of synthetic workspace
+and the same staging, so its figures match the still images, but its random IDs differ.
+
+| Frame | Shows | SHA-256 of the frame, first 12 |
+|---|---|---|
+| 1 | Ticket #17: a scheduled monitoring ping flagged as DoS | `76e8f7de8f62` |
+| 2 | Ticket #17 drafted as a false positive, corrected to NORMAL | `3ee8de8768a1` |
+| 3 | The review saved | `7d5601b1c5fa` |
+| 4 | Six tickets with two agreeing analysts, ready to train | `027f98f58352` |
+| 5 | Candidate `8c45c75b`: 95.05% macro F1 (+6.49 pp) on the synthetic test file; nothing promoted | `019e1f325928` |
+
+`scripts/generate_readme_assets.py --walkthrough <frames>` scales the frames to 960 px, adds
+each caption and the note that the data is synthetic and the second analyst's reviews were
+staged, and assembles the animation.
 
 The capture script and its manifest are local working files, kept outside this repository.
