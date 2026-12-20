@@ -446,3 +446,107 @@ def test_the_console_checks_its_python_before_importing_anything_else():
     }
     assert "pandas" in later and "src" in later
     assert all(line > check for line in later.values()), later
+
+
+# The stop itself (E15, Codex's second E14 note). The test above reads where the imports
+# are written; it cannot see an import inside a try, or one between the check and st.stop().
+# Here the console runs in a fresh interpreter, where numpy, pandas and PyArrow have not
+# been loaded, and they cannot load until it has stopped, as in an environment whose numpy
+# was installed for another Python. Every attempt is recorded, even one the app catches.
+FRESH_CONSOLE = """
+import importlib.abc
+import json
+import sys
+
+script, site = sys.argv[1:3]
+REFUSED = {"numpy", "pandas", "pyarrow"}
+preloaded = sorted(name for name in sys.modules if name.split(".")[0] in REFUSED)
+stopped = []
+refused = []
+
+
+class Refuse(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if not stopped and name.split(".")[0] in REFUSED:
+            refused.append(name)
+            raise ImportError(f"{name} cannot load in this environment")
+        return None
+
+
+sys.meta_path.insert(0, Refuse())
+sys.path.insert(0, site)  # its numpy record names another Python
+
+import streamlit
+from streamlit.testing.v1 import AppTest
+
+stop = streamlit.stop
+
+
+def stop_and_record():
+    stopped.append(True)
+    stop()
+
+
+streamlit.stop = stop_and_record
+app = AppTest.from_file(script, default_timeout=60).run()
+print(
+    json.dumps(
+        {
+            "preloaded": preloaded,
+            "refused": refused,
+            "stopped": bool(stopped),
+            "errors": [element.value for element in app.error],
+            "exceptions": [element.value for element in app.exception],
+            "drawn": len(app.header) + len(app.segmented_control) + len(app.text_input),
+        }
+    )
+)
+"""
+OTHER = (3, 11) if RUNNING == (3, 12) else (3, 12)
+
+
+def _fresh_console(script: Path, tmp_path: Path) -> dict:
+    record = tmp_path / "site" / "numpy-1.26.4.dist-info"
+    record.mkdir(parents=True)
+    (record / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: numpy\nVersion: 1.26.4\n", encoding="utf-8"
+    )
+    tag = f"cp{OTHER[0]}{OTHER[1]}"
+    (record / "WHEEL").write_text(
+        f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}-{tag}-win_amd64\n",
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [sys.executable, "-I", "-c", FRESH_CONSOLE, str(script), str(tmp_path / "site")],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        cwd=PROJECT_ROOT,
+    )
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    return json.loads(completed.stdout.strip().splitlines()[-1])
+
+
+def test_a_mismatched_console_stops_before_numpy_or_pandas_load(tmp_path):
+    result = _fresh_console(PROJECT_ROOT / "streamlit_app.py", tmp_path)
+    assert result["preloaded"] == []  # else an import would never reach the refusal
+    assert result["refused"] == []
+    assert result["stopped"] and result["exceptions"] == [] and result["drawn"] == 0
+    assert len(result["errors"]) == 1, "the console stopped without its reason"
+    assert result["errors"][0].startswith(
+        f"This environment runs Python {RUNNING[0]}.{RUNNING[1]}, but its numpy 1.26.4 was "
+        f"installed for Python {OTHER[0]}.{OTHER[1]}, so it cannot load. "
+    )
+
+
+def test_the_fresh_console_sees_an_import_that_the_app_catches(tmp_path):
+    # The check above must not pass because an attempt went unseen.
+    script = tmp_path / "early.py"
+    script.write_text(
+        "import streamlit as st\n\ntry:\n    import pandas\nexcept ImportError:\n    pass\n"
+        "st.error('stopped')\nst.stop()\n",
+        encoding="utf-8",
+    )
+    result = _fresh_console(script, tmp_path)
+    assert result["refused"] == ["pandas"]
+    assert result["stopped"] and result["errors"] == ["stopped"]
