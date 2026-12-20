@@ -19,10 +19,11 @@ datasets, a running user server, cloud credentials or a saved model artifact.
 
 ## Coverage of the Browser Suite
 
-**20 December 2026:** 50 collected Chromium cases, including the
-[22 busy-console cases](#a-busy-console---17-december-2026); the D5 case is the
-newest. On 18 December there were 49, and 21 busy-console cases. The counts below
-record the suite at each earlier milestone.
+**20 December 2026:** 52 collected Chromium cases, including the
+[24 busy-console cases](#a-busy-console---17-december-2026); the two C16 cases are the
+newest. D5 had brought the suite to 50 cases, 22 of them busy-console, the same day; on
+18 December there were 49, and 21. The counts below record the suite at each earlier
+milestone.
 
 **16 parameterized console cases**: four workflows at four widths, each with a fresh
 app, database and browser context. The startup follow-up below adds three separate
@@ -585,8 +586,8 @@ that no earlier test could see, because each test waited for the app to finish.
   that save and reports the same result. A different review sent in the meantime is kept
   as well, and saved after it.
 
-**Current module:** `test_busy_console.py` has **22 cases at 1440 px**: the original
-eight below, ten for C14, three review follow-ups and one for D5. These are ordering checks,
+**Current module:** `test_busy_console.py` has **24 cases at 1440 px**: the original
+eight below, ten for C14, three review follow-ups, one for D5 and two for C16. These are ordering checks,
 not layout checks. Another connection holds a database while the test makes both changes. The
 console logs when a run starts and when it begins to save a review, and the lock is released
 only once it has received both. The log comes from `step_log.py`, which Python loads from the
@@ -758,3 +759,29 @@ logged, and that "settled" follows its outcome.
 | Case | Action | Required outcome |
 |---|---|---|
 | 22 | Hold a claimed training request; go to Triage, which a new run draws meanwhile; release, wait until the request has settled, return to Model | "Candidate training failed" with the interruption message, and no waiting status. Retrain is enabled. No training call, and no candidate, selection, generation or history change. One deliberate retry trains exactly one candidate, shows its receipt and promotes nothing. |
+
+### C16: the page left behind while another waits (20 December 2026)
+
+Streamlit keeps a run's elements until the next run draws over them, and removes what that
+run has not redrawn only when it finishes. A container drawn where the previous run had one
+also keeps that one's children until then. Every workspace drew its container in the same
+place, so a page that stopped to wait for earlier work showed the page just left, faded and
+still readable: Model, waiting for training, showed Triage's verdict, evidence and incident
+ticket above its status, and Triage, waiting for an earlier request, showed Model's
+candidate controls and report below its status. The console now gives each workspace its
+own slot in a fixed order and empties the others as a run reaches them, and it always
+reserves the slot of the review error above them, so that the slots do not move.
+
+The cases look for stale elements while the page waits, once its status box is visible:
+everything above the box has been drawn by then. They leave out empty slots (`st.empty`),
+which Streamlit marks stale throughout a run, whichever run drew them; they show nothing.
+
+| Case | Action | Required outcome |
+|---|---|---|
+| 23 | Hold training before `create_candidate`; go to Triage, which shows ticket 5's verdict; return to Model | While Model waits: "Training a separate candidate", Retrain disabled, nothing stale, and no verdict or incident ticket. After the release: the candidate is saved, Retrain is enabled, and training ran once. |
+| 24 | With a saved candidate, its controls and its report on Model: hold an analysis before its ticket is stored; go to Model, then return to Triage | While Triage waits: "Finishing the previous triage request", Analyze disabled, nothing stale, and no candidate controls or report. After the release: ticket 6 is stored and shown, and Analyze is enabled. |
+
+Before the fix, case 23 found 8 stale elements and case 24 found 12; with it, none. The
+positions and sizes of the elements on Triage, Review queue and Model (empty, with a
+candidate, and with its history open) were compared at 1440 px before and after the fix,
+and none moved.
