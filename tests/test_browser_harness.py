@@ -109,6 +109,35 @@ def test_step_log_sees_each_run_and_save_of_an_unmodified_app(tmp_path):
     assert support.steps_taken(workspace, "saving") == 1
 
 
+def test_step_log_sees_only_won_training_claims_and_when_they_settle(tmp_path):
+    workspace = support.prepare_workspace(tmp_path / "application")
+    support.log_steps(workspace)
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import time\n"
+            "from pathlib import Path\n"
+            "from src.console_operation import Operation, OperationContext, Training, Triage\n"
+            "context = OperationContext('reviews.db', None, 0)\n"
+            "training, operation = Training(context), Operation()\n"
+            "assert operation.claim(training)\n"
+            "assert not operation.claim(Training(context))  # refused: not yet shown\n"
+            "assert Operation().claim(Triage(context, 'row', 0))\n"
+            "training.done.set()\n"
+            "deadline = time.monotonic() + 10\n"
+            "while 'settled' not in Path('steps.log').read_text().split():\n"
+            "    assert time.monotonic() < deadline, 'never settled'\n"
+            "    time.sleep(0.01)\n",
+        ],
+        cwd=workspace.root,
+        env=support.child_environment(workspace),
+        check=True,
+    )
+    assert support.steps_taken(workspace, "claimed") == 1
+    assert support.steps_taken(workspace, "settled") == 1
+
+
 def test_browser_server_refuses_exited_process_even_if_port_is_healthy(monkeypatch):
     process = Mock(returncode=1)
     process.poll.return_value = 1
