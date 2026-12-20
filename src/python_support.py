@@ -7,49 +7,44 @@ environment switches its interpreter but keeps the packages built for the old on
 console calls :func:`environment_problem` before it imports pandas and shows the real
 reason instead; ``scripts/check_environment.py`` reports it too.
 
-The reason comes with a way out this computer can follow (:func:`way_out`). Only when there
-is a problem does it look at other interpreters: the project's ``.venv`` if another
-environment is running, then each CPython 3.12 or 3.11 that the ``py`` launcher lists or
-that ``python3.12`` and ``python3.11`` name on PATH. Each one runs this file in isolated
-mode and reports its version, its numpy and its own problem (the end of this file). The
-``py`` launcher is only asked for its list, which installs nothing.
+The reason ends with what to do (:func:`way_out`), worked out from files alone: the
+running interpreter's own facts, the project's ``.venv/pyvenv.cfg`` and numpy record, and
+where the numpy record that was found lies. No other program is run to learn more, so a
+stopped console executes nothing; the commands it names are for the operator to run. An
+environment is replaced only when its own files show that it cannot work, and it is moved
+aside, not deleted, until the new one has been checked.
 
 Only the standard library is imported here, so the check works when numpy cannot load.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import re
 import shlex
-import shutil
-import subprocess
 import sys
 from dataclasses import dataclass
 from importlib import metadata
-from pathlib import Path
+from pathlib import Path, PurePath
 
 SUPPORTED = ((3, 11), (3, 12))
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_VENV = Path(__file__).resolve().parents[1] / ".venv"
 WINDOWS = os.name == "nt"
-PROBE_SECONDS = 10
 
-# The path that ends a line of `py -0p`, the launcher's list of the Pythons it knows:
-# " -V:3.12 *        C:\Users\me\AppData\Local\Programs\Python\Python312\python.exe"
-LISTED_PATH = re.compile(r"([A-Za-z]:\\.*\.exe|\\\\.*\.exe)\s*$", re.IGNORECASE)
 
-REUSED = (
-    "Running `python -m venv .venv` over an existing environment changes its Python but "
-    "keeps the packages installed for the old one."
-)
+@dataclass(frozen=True)
+class Venv:
+    """The project's environment as its own files describe it. Nothing in it is run."""
+
+    state: str  # "missing", "unreadable", "damaged", "no numpy" or "usable"
+    detail: str = ""  # for "unreadable" and "damaged": what its files show
+    version: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
 class Interpreter:
-    """A CPython 3.12 or 3.11 that can create the project's environment."""
+    """A CPython 3.11 or 3.12 that can create the project's environment."""
 
-    command: str  # as the reader types it: "py -3.12", "python3.12" or a quoted path
+    path: str
     version: tuple[int, int]
 
     @property
@@ -68,12 +63,22 @@ def numpy_build() -> tuple[str, set[str]] | None:
         distribution = metadata.distribution("numpy")
     except metadata.PackageNotFoundError:
         return None
+    return _build(distribution)
+
+
+def _build(distribution: metadata.Distribution) -> tuple[str, set[str]] | None:
     pythons: set[str] = set()
     for line in (distribution.read_text("WHEEL") or "").splitlines():
         if line.startswith("Tag:"):
             # "cp312-cp312-win_amd64"; a compressed tag set joins alternatives with dots.
             pythons.update(line.split(":", 1)[1].strip().split("-")[0].split("."))
     return (distribution.version, pythons) if pythons else None
+
+
+def _matches(version: tuple[int, int], pythons: set[str]) -> bool:
+    """Whether a build with these tags loads on this Python version."""
+
+    return f"cp{version[0]}{version[1]}" in pythons or any(tag.startswith("py") for tag in pythons)
 
 
 def _describe(tag: str) -> str:
@@ -83,6 +88,10 @@ def _describe(tag: str) -> str:
     if tag.startswith("cp") and digits.isdigit() and len(digits) >= 2:
         return f"Python {digits[0]}.{digits[1:]}"
     return tag
+
+
+def _built_for(pythons: set[str]) -> str:
+    return " and ".join(sorted(_describe(tag) for tag in pythons))
 
 
 def interpreter_problem(
@@ -104,15 +113,11 @@ def interpreter_problem(
     if (implementation or sys.implementation.name) != "cpython":
         return None  # the tags below are CPython's; the README asks for CPython anyway
     build = numpy_build()
-    if build is None:
+    if build is None or _matches((major, minor), build[1]):
         return None
-    version, pythons = build
-    if f"cp{major}{minor}" in pythons or any(tag.startswith("py") for tag in pythons):
-        return None
-    built_for = " and ".join(sorted(_describe(tag) for tag in pythons))
     return (
-        f"This environment runs {running}, but its numpy {version} was installed for "
-        f"{built_for}, so it cannot load."
+        f"This environment runs {running}, but its numpy {build[0]} was installed for "
+        f"{_built_for(build[1])}, so it cannot load."
     )
 
 
@@ -126,161 +131,236 @@ def environment_problem(
 
 
 def way_out(venv: Path | None = None, windows: bool = WINDOWS) -> str:
-    """What to do on this computer, as one paragraph.
+    """What to do about the problem, from what the files here show. Nothing is run."""
 
-    It never asks for ``.venv`` to be deleted while that environment still works, nor before
-    a Python that can create it again has been found or installed. pip and the console run
-    with the environment's own Python, so nothing depends on activating it.
-    """
-
-    venv = PROJECT_ROOT / ".venv" if venv is None else venv
-    own = r".venv\Scripts\python.exe" if windows else ".venv/bin/python"
-    install = f"`{own} -m pip install -r requirements.txt`"
-    start = f"`{own} -m streamlit run streamlit_app.py`"
-    exists = venv.exists()
-    if exists and not _runs_in(venv):
-        report = probe(venv / ("Scripts/python.exe" if windows else "bin/python"))
-        version = _supported_cpython(report)
-        if version and report.get("problem") is None:
-            name = f"Python {version[0]}.{version[1]}"
-            if report.get("numpy") is None:
-                return (
-                    f"The project's `.venv` has {name} but no numpy yet. From the project "
-                    f"folder, install the lock with that environment's own Python, {install}, "
-                    f"and start the console with {start}."
-                )
-            return (
-                f"The project's `.venv` has {name} and a numpy built for it, so use that "
-                f"environment: from the project folder, {start} starts the console."
-            )
-    make = "delete `.venv` and create it again" if exists else "create `.venv`"
-    then = (
-        f"Then install the lock with the new environment's own Python, {install}, and start "
-        f"the console with {start}."
+    venv = PROJECT_VENV if venv is None else venv
+    numpy_problem = tuple(sys.version_info[:2]) in SUPPORTED  # else the version is the problem
+    return advise(
+        project=read_venv(venv),
+        running_here=_runs_in(venv),
+        outside=numpy_outside_environment() if numpy_problem else None,
+        base=independent_base(venv),
+        pythonpath=os.environ.get("PYTHONPATH", ""),
+        windows=windows,
     )
-    found = find_python(windows)
-    if found is None:
-        where = "through the `py` launcher or on PATH" if windows else "on PATH"
-        create = "py -3.12" if windows else "python3.12"
-        advice = (
-            f"No CPython 3.12 or 3.11 was found {where}, so install CPython 3.12 first. "
-            f"After that, from the project folder, {make} with it: "
-            f"`{create} -m venv .venv`. {then}"
-        )
-    else:
-        advice = (
-            f"From the project folder, {make} with {found.name}: "
-            f"`{found.command} -m venv .venv`. {then}"
-        )
-    return f"{advice} {REUSED}" if exists else advice
 
 
-def find_python(windows: bool = WINDOWS) -> Interpreter | None:
-    """The newest CPython 3.12 or 3.11 here that can create the environment, or None.
+def advise(
+    *,
+    project: Venv,
+    running_here: bool,
+    outside: Path | None,
+    base: Interpreter | None,
+    pythonpath: str = "",
+    windows: bool = WINDOWS,
+) -> str:
+    """The advice for one situation, as text; it reads nothing, so each case is testable.
 
-    For one version, the ``py`` launcher (Windows) comes first, then ``python3.12`` or
-    ``python3.11`` on PATH, then the Python the running environment is based on.
+    project: the project's environment, read from its files; running_here: whether it is
+    the one running; outside: the folder of the numpy record that was found, when that is
+    outside the running environment; base: an independent Python that can create a new
+    environment; pythonpath: the PYTHONPATH setting.
     """
 
-    found: list[Interpreter] = []
-    launcher = shutil.which("py") if windows else None
-    listed = listed_by_py(launcher) if launcher else []
-    for path in listed:
-        version = _supported_cpython(probe(path))
-        if version:
-            found.append(Interpreter(f"py -{version[0]}.{version[1]}", version))
-    for name in ("python3.12", "python3.11"):
-        path = shutil.which(name)
-        version = _supported_cpython(probe(path)) if path else None
-        if version:
-            found.append(Interpreter(name, version))
-    base = running_base(windows)
-    if base:
-        found.append(base)
-    return max(found, key=lambda interpreter: interpreter.version, default=None)
+    own = r".venv\Scripts\python.exe" if windows else ".venv/bin/python"
+    check = f"`{own} -m scripts.check_environment`"
+    start = f"`{own} -m streamlit run streamlit_app.py`"
+    install = f"`{own} -m pip install -r requirements.txt`"
+    if outside is not None:
+        source = (
+            "PYTHONPATH adds that folder"
+            if _on_pythonpath(outside, pythonpath)
+            else "something adds that folder to Python's path: PYTHONPATH, a .pth file or the "
+            "user site-packages"
+        )
+        return (
+            f"That numpy record is in `{outside}`, outside this environment, and {source}. "
+            "The environment itself needs no change: remove what adds that folder, or open a "
+            "new shell without it, and start the console again."
+        )
+    if running_here:
+        return f"This is the project's `.venv`. {_replace(base, windows)}"
+    if project.state == "missing":
+        return f"There is no project `.venv` yet. {_create(base, windows)}"
+    name = "" if project.version is None else f"Python {project.version[0]}.{project.version[1]}"
+    if project.state == "usable":
+        return (
+            f"The project's `.venv` records {name} and a numpy built for it, so nothing needs "
+            f"deleting. From the project folder, check it with {check}, and if that reports "
+            f"no problems, start the console with {start}."
+        )
+    if project.state == "no numpy":
+        return (
+            f"The project's `.venv` records {name} but has no numpy yet. From the project "
+            f"folder, install the lock with its own Python, {install}, check it with {check} "
+            f"and start the console with {start}."
+        )
+    if project.state == "unreadable":
+        lead = "Only if that cannot run or reports a problem, replace it without losing it."
+        return (
+            f"The project's `.venv` {project.detail}, so it is kept as it is. From the project "
+            f"folder, check it with {check}. {_replace(base, windows, lead)}"
+        )
+    return f"The project's `.venv` {project.detail}. {_replace(base, windows)}"
 
 
-def running_base(
-    windows: bool = WINDOWS,
+def _steps(base: Interpreter | None, windows: bool) -> list[str]:
+    """Create the environment, install the lock, check it and start the console."""
+
+    own = r".venv\Scripts\python.exe" if windows else ".venv/bin/python"
+    if base is not None:
+        command = _command(base.path, windows)
+        create = f"Create a new one with this {base.name}: `{command} -m venv .venv`."
+    else:
+        find = (
+            "`py -0p` lists the ones the Python launcher knows, if it is installed"
+            if windows
+            else "`command -v python3.12 python3.11` shows the ones on PATH"
+        )
+        placeholder = r"& 'C:\path\to\python.exe'" if windows else "/path/to/python3.12"
+        create = (
+            f"Create a new one with a CPython 3.12 or 3.11, named by its full path ({find}; "
+            f"if there is none, install CPython 3.12 first): `{placeholder} -m venv .venv`."
+        )
+    return [
+        create,
+        f"Install the lock with its own Python, `{own} -m pip install -r requirements.txt`, "
+        f"and check it with `{own} -m scripts.check_environment`.",
+        f"Start the console with `{own} -m streamlit run streamlit_app.py`.",
+    ]
+
+
+def _numbered(steps: list[str]) -> str:
+    return "\n".join(f"{number}. {step}" for number, step in enumerate(steps, 1))
+
+
+def _create(base: Interpreter | None, windows: bool) -> str:
+    return f"From the project folder:\n\n{_numbered(_steps(base, windows))}"
+
+
+def _replace(
+    base: Interpreter | None, windows: bool, lead: str = "Replace it without losing it."
+) -> str:
+    """Replace the environment, keeping the old one until the new one works."""
+
+    aside = "Rename-Item .venv .venv-old" if windows else "mv .venv .venv-old"
+    steps = [f"Move the old environment aside: `{aside}`.", *_steps(base, windows)]
+    return (
+        f"{lead} Stop the console if it is running, then, from the project folder:\n\n"
+        f"{_numbered(steps)}\n\nDelete `.venv-old` once the console runs. "
+        "If the new environment does not work, delete it and rename `.venv-old` back to `.venv`."
+    )
+
+
+def read_venv(venv: Path) -> Venv:
+    """What the environment's own files say: its ``pyvenv.cfg`` and its numpy record."""
+
+    if not venv.exists():
+        return Venv("missing")
+    config = _config(venv / "pyvenv.cfg")
+    version = _version(config.get("version") or config.get("version_info") or "")
+    if version is None:
+        return Venv("unreadable", "has no `pyvenv.cfg` that names its Python version")
+    name = f"Python {version[0]}.{version[1]}"
+    if version not in SUPPORTED:
+        return Venv("damaged", f"records {name}, which this project does not support", version)
+    home = config.get("home")
+    if home and _gone(Path(home)):
+        return Venv(
+            "damaged", f"records a base Python in `{home}`, which is no longer there", version
+        )
+    record = _numpy_in(venv, version)
+    if record is None:
+        return Venv("no numpy", version=version)
+    build = _build(record)
+    if build is not None and not _matches(version, build[1]):
+        return Venv(
+            "damaged",
+            f"records {name}, but its numpy {build[0]} was installed for {_built_for(build[1])}",
+            version,
+        )
+    return Venv("usable", version=version)
+
+
+def _config(path: Path) -> dict[str, str]:
+    """The ``key = value`` lines of a ``pyvenv.cfg``; empty when it cannot be read."""
+
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    config = {}
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        if separator:
+            config[key.strip().lower()] = value.strip()
+    return config
+
+
+def _version(text: str) -> tuple[int, int] | None:
+    """(3, 12) from "3.12.14" or "3.12.14.final.0"."""
+
+    parts = text.split(".")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return int(parts[0]), int(parts[1])
+    return None
+
+
+def _numpy_in(venv: Path, version: tuple[int, int]) -> metadata.Distribution | None:
+    """numpy's record in the environment's own site-packages (Windows or POSIX layout)."""
+
+    for site in (
+        venv / "Lib" / "site-packages",
+        venv / "lib" / f"python{version[0]}.{version[1]}" / "site-packages",
+    ):
+        if site.is_dir():
+            found = next(iter(metadata.distributions(name="numpy", path=[str(site)])), None)
+            if found is not None:
+                return found
+    return None
+
+
+def numpy_outside_environment() -> Path | None:
+    """The folder of the numpy record that was found, when it lies outside this environment.
+
+    PYTHONPATH, a ``.pth`` file or the user site-packages can put one there; then the
+    environment itself may be sound, and only the setting around it is wrong.
+    """
+
+    try:
+        folder = Path(metadata.distribution("numpy").locate_file("")).resolve()
+        prefix = Path(sys.prefix).resolve()
+    except (metadata.PackageNotFoundError, OSError, TypeError, ValueError):
+        return None
+    return None if _within(folder, prefix) else folder
+
+
+def independent_base(
+    venv: Path,
+    executable: str | None = None,
     version_info: tuple[int, ...] | None = None,
     implementation: str | None = None,
 ) -> Interpreter | None:
-    """The Python the running environment is based on, if it is CPython 3.11 or 3.12.
+    """The Python running now, if it is a local CPython 3.11 or 3.12 outside ``venv``.
 
-    It can create the environment again when only numpy was installed for another Python.
-    The version arguments default to the running interpreter; the tests pass others.
+    It is already running, so naming it trusts nothing new, and nothing else is looked for:
+    no PATH search, no launcher. A path inside the environment it would replace, a relative
+    or network path, or one that is not a file is not named. The arguments default to the
+    running interpreter (in a venv, the Python it was made from); the tests pass others.
     """
 
     running = tuple((version_info or sys.version_info)[:2])
     if running not in SUPPORTED or (implementation or sys.implementation.name) != "cpython":
         return None
-    base = getattr(sys, "_base_executable", None) or sys.executable
-    return Interpreter(_command(base, windows), running)
-
-
-def listed_by_py(launcher: str) -> list[str]:
-    """The interpreters the ``py`` launcher lists (``py -0p``).
-
-    A list launches nothing, so it cannot install a missing Python, which a launch through
-    the Python install manager can do when no runtime is installed yet. Each interpreter
-    is then run by its own path.
-    """
-
+    path = Path(executable or getattr(sys, "_base_executable", None) or sys.executable)
     try:
-        completed = subprocess.run(
-            [launcher, "-0p"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=PROBE_SECONDS,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    lines = completed.stdout.splitlines()
-    return [match.group(1) for match in map(LISTED_PATH.search, lines) if match]
-
-
-def probe(executable: str | os.PathLike[str]) -> dict | None:
-    """What an interpreter reports when it runs this file, or None when it cannot run it.
-
-    Isolated mode keeps PYTHON* variables, the user's site-packages and the working
-    directory out, so the report is the interpreter's own.
-    """
-
-    try:
-        completed = subprocess.run(
-            [os.fspath(executable), "-I", str(Path(__file__).resolve())],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=PROBE_SECONDS,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
+        if not path.is_absolute() or _network(path) or not path.is_file():
+            return None
+        if _within(path.resolve(), venv.resolve()):
+            return None
+    except OSError:
         return None
-    lines = completed.stdout.strip().splitlines()
-    if completed.returncode or not lines:
-        return None
-    try:
-        report = json.loads(lines[-1])
-    except ValueError:
-        return None
-    return report if isinstance(report, dict) else None
-
-
-def _supported_cpython(report: dict | None) -> tuple[int, int] | None:
-    """The version a probed interpreter reported, if it is CPython 3.11 or 3.12."""
-
-    if not report or report.get("implementation") != "cpython":
-        return None
-    try:
-        version = tuple(int(part) for part in report.get("version", [])[:2])
-    except (TypeError, ValueError):
-        return None
-    return version if version in SUPPORTED else None
+    return Interpreter(str(path), running)
 
 
 def _runs_in(venv: Path) -> bool:
@@ -292,30 +372,46 @@ def _runs_in(venv: Path) -> bool:
         return False
 
 
+def _gone(folder: Path) -> bool:
+    """Whether a local folder is certainly not there.
+
+    A network folder, or one that cannot be read, is not judged: not knowing is not damage.
+    """
+
+    if _network(folder):
+        return False
+    try:
+        folder.stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _network(path: PurePath) -> bool:
+    """A UNC path (two backslashes, then a server), checked before the file is touched."""
+
+    return path.drive.startswith("\\\\")
+
+
+def _within(path: Path, directory: Path) -> bool:
+    return path == directory or directory in path.parents
+
+
+def _on_pythonpath(folder: Path, pythonpath: str) -> bool:
+    for entry in filter(None, pythonpath.split(os.pathsep)):
+        try:
+            if Path(entry).resolve() == folder:
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def _command(path: str, windows: bool) -> str:
     """An interpreter's path as a command in PowerShell (Windows) or a POSIX shell."""
 
     if windows:
         return "& '" + path.replace("'", "''") + "'"
     return shlex.quote(path)
-
-
-def _numpy_version() -> str | None:
-    try:
-        return metadata.version("numpy")
-    except metadata.PackageNotFoundError:
-        return None
-
-
-if __name__ == "__main__":
-    # What probe() reads from another interpreter.
-    print(
-        json.dumps(
-            {
-                "version": list(sys.version_info[:2]),
-                "implementation": sys.implementation.name,
-                "numpy": _numpy_version(),
-                "problem": interpreter_problem(),
-            }
-        )
-    )
