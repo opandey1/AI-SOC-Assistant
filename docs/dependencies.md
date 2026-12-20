@@ -11,11 +11,43 @@ Use CPython **3.11 or 3.12**. Other versions are not part of the supported or CI
 Name the version when you create the environment: a bare `python` may be a newer Python
 (on Windows, often the Microsoft Store's). Use `3.11` in place of `3.12` for Python 3.11.
 
-To switch Python versions, delete `.venv` and start again. Running `venv` over an
-existing environment changes its Python but keeps the packages built for the old one,
-so numpy and most other compiled packages fail to load. The console then stops with a
-message naming the mismatch, and `python -m pip check` reports those packages as not
-supported on this platform.
+To switch Python versions, replace `.venv` rather than running `venv` over it. Running
+`venv` over an existing environment changes its Python but keeps the packages built for
+the old one, so numpy and most other compiled packages fail to load. The console then
+stops with a message naming the mismatch, and `python -m pip check` reports those packages
+as not supported on this platform.
+
+To replace it without losing it, from the project folder:
+
+1. Choose the CPython 3.12 or 3.11 to build with and note its full path (`py -0p` lists
+   the ones the Python launcher knows, if it is installed).
+2. Move the old environment aside under a name nothing uses yet, and stop if that fails:
+   `Rename-Item .venv .venv-old` in PowerShell, which refuses a name that is taken, or
+   `test ! -e .venv-old && mv .venv .venv-old` elsewhere, since a plain `mv` would move
+   `.venv` into an existing folder of that name.
+3. Create the new one with that Python (`<full path> -m venv .venv`), install the lock with
+   the new environment's own Python
+   (`.venv\Scripts\python.exe -m pip install -r requirements.txt` on Windows,
+   `.venv/bin/python` elsewhere) and check it with `-m scripts.check_environment`.
+4. Start the console with the new environment's Python. Delete the old environment only
+   once the check reports no problems and the console runs; to go back instead, delete the
+   new `.venv` and rename the old one back.
+
+The console's message gives these steps itself, worked out from files alone
+(`src/python_support.py`): the stopped console starts no other program, and each command
+it names is for you to run. If the numpy record that loaded is not in the running
+interpreter's own site-packages (PYTHONPATH, a `.pth` file or the user site-packages put
+it there), the environment needs no change: remove that setting and start again. If
+another Python started the console and the project's `.venv` records a supported Python
+with a matching numpy, it says to check that environment and use it. If the running
+`.venv` and its own files disagree, or the record's place cannot be told, it says to check
+from a new shell without Python settings first. An environment is replaced only when its
+own files, or the unsupported Python running it, show that it cannot work. The message
+then names the Python running now by its full path, only if both that path and the file it
+resolves to lie outside the environment, or asks for one; and it picks a backup name that
+nothing uses yet (`.venv-old`, then `.venv-old-2` and so on). A test starts the console in
+a fresh process where numpy, pandas and PyArrow cannot load and no program may start while
+it runs, and checks that it stops with this message before it tries any of them.
 
 `requirements.txt` is a lock: it fixes every runtime package at one version, for local
 installs, CI and Docker alike. `python -m scripts.check_environment` tells you whether an

@@ -288,9 +288,10 @@ python -m pip check
 In Windows PowerShell, create and activate the environment with the python.org `py` launcher
 instead: `py -3.12 -m venv .venv`, then `.\.venv\Scripts\Activate.ps1`.
 
-`requirements.txt` is a lock of every runtime package; to switch Python versions, delete `.venv`
-and start again ([docs/dependencies.md](docs/dependencies.md) explains why, and how to change a
-pin). Then place `KDDTrain+.txt` and `KDDTest+.txt` in `data/`: [data/README.md](data/README.md)
+`requirements.txt` is a lock of every runtime package. To switch Python versions, build a new
+`.venv` instead of running `venv` over the old one, and keep the old one until the new one works
+([docs/dependencies.md](docs/dependencies.md) gives the steps, explains why, and shows how to
+change a pin). Then place `KDDTrain+.txt` and `KDDTest+.txt` in `data/`: [data/README.md](data/README.md)
 has the official source, reference checksums and verification procedure.
 
 ```bash
