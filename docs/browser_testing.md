@@ -754,7 +754,9 @@ training request, and holds there while the test keeps its hold file; it logs "s
 once that request has an outcome. Cases 16-18 hold registration inside
 `create_candidate`, where training has already run, so they cannot reach this message.
 `tests/test_browser_harness.py` checks that only a training claim that was taken is
-logged, and that "settled" follows its outcome.
+logged, and that "settled" waits for its outcome: once the logger is waiting for it, the
+log still holds "claimed" alone, and "settled" follows when the outcome is set. That
+ordering check was added after Codex's review of D5.
 
 | Case | Action | Required outcome |
 |---|---|---|

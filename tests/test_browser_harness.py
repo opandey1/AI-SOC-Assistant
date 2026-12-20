@@ -116,17 +116,28 @@ def test_step_log_sees_only_won_training_claims_and_when_they_settle(tmp_path):
         [
             sys.executable,
             "-c",
-            "import time\n"
+            "import threading, time\n"
             "from pathlib import Path\n"
             "from src.console_operation import Operation, OperationContext, Training, Triage\n"
+            "class Done(threading.Event):\n"
+            "    def __init__(self):\n"
+            "        super().__init__()\n"
+            "        self.awaited = threading.Event()  # the step log is waiting for it\n"
+            "    def wait(self, timeout=None):\n"
+            "        self.awaited.set()\n"
+            "        return super().wait(timeout)\n"
             "context = OperationContext('reviews.db', None, 0)\n"
             "training, operation = Training(context), Operation()\n"
+            "training.done = Done()\n"
             "assert operation.claim(training)\n"
             "assert not operation.claim(Training(context))  # refused: not yet shown\n"
             "assert Operation().claim(Triage(context, 'row', 0))\n"
+            "assert training.done.awaited.wait(10), 'the step log never waited for done'\n"
+            "steps = lambda: Path('steps.log').read_text().split()\n"
+            "assert steps() == ['claimed'], steps()  # nothing settled before done is set\n"
             "training.done.set()\n"
             "deadline = time.monotonic() + 10\n"
-            "while 'settled' not in Path('steps.log').read_text().split():\n"
+            "while 'settled' not in steps():\n"
             "    assert time.monotonic() < deadline, 'never settled'\n"
             "    time.sleep(0.01)\n",
         ],
