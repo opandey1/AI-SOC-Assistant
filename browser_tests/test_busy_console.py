@@ -36,6 +36,7 @@ SAVE = '.st-key-review_detail [data-testid="stFormSubmitButton"] button'
 REVIEW_STATE = ".st-key-review_state"
 ANALYZE = ".st-key-triage_submit button"
 RETRAIN = ".st-key-retrain_model button"
+INTERRUPTED = "Training did not run. The request was interrupted. Try again."
 
 
 @contextmanager
@@ -211,17 +212,23 @@ def test_leaving_mid_replay_counts_the_current_ticket_and_stops(console):
     assert rows(console, "SELECT id FROM tickets ORDER BY id") == [(1,), (2,)]
 
 
-@pytest.mark.candidate_evaluation
-@pytest.mark.parametrize("action", ["return-before", "return-after", "double-click", "change-db"])
-def test_one_candidate_during_registration(console, action):
-    page = console.page
+def eligible_cohort(console):
+    """Five alert tickets, each corrected by two agreeing reviewers, so Retrain can run."""
+
     store = FeedbackStore(console.workspace.database)
     for ticket in range(1, 6):
-        analyze(page, alert=True)
+        analyze(console.page, alert=True)
         for reviewer in ("first", "second"):
             store.record_review(
                 ticket, disposition="false_positive", corrected_class="dos", reviewed_by=reviewer
             )
+
+
+@pytest.mark.candidate_evaluation
+@pytest.mark.parametrize("action", ["return-before", "return-after", "double-click", "change-db"])
+def test_one_candidate_during_registration(console, action):
+    page = console.page
+    eligible_cohort(console)
     database = empty_registry(console)
     registry = ModelRegistry(database.parent)
     workspace(page, "Model")
@@ -273,6 +280,54 @@ def test_one_candidate_during_registration(console, action):
         expect(page.locator(RETRAIN)).to_be_enabled()
         idle(page)
         expect(page.get_by_text(receipt, exact=True)).to_have_count(0)
+    assert registry.state() == {"active": None, "previous": None, "generation": 0}
+    assert not registry.history()
+
+
+@pytest.mark.candidate_evaluation
+def test_training_stopped_before_it_starts_is_reported_and_can_be_retried(console):
+    """D5: the press has claimed the request, and the analyst leaves before training starts.
+
+    Holding inside create_candidate would test another path: training would have begun.
+    """
+
+    page = console.page
+    registry = ModelRegistry(console.workspace.root / "models/registry")
+    eligible_cohort(console)
+    workspace(page, "Model")
+    expect(page.locator(RETRAIN)).to_be_enabled()
+    idle(page)
+    with held_call(console, "claimed"):
+        with reaches(console, "claimed"):
+            page.locator(RETRAIN).click()
+        expect(page.locator(RETRAIN)).to_be_disabled()
+        workspace(page, "Triage")  # a new run draws it while the request is held
+        idle(page)
+    # Released, the held run stops at its next Streamlit call, before any training.
+    wait_until(console, lambda: steps_taken(console.workspace, "settled") == 1, "settled")
+    workspace(page, "Model")
+    expect(status_box(page, "Candidate training failed")).to_be_visible()
+    expect(page.get_by_text(INTERRUPTED, exact=True)).to_be_visible()
+    expect(status_box(page, "Training a separate candidate")).to_have_count(0)
+    expect(page.locator(RETRAIN)).to_be_enabled()
+    idle(page)
+    assert steps_taken(console.workspace, "claimed") == 1
+    assert steps_taken(console.workspace, "training") == 0
+    assert not registry.candidates()
+    assert registry.state() == {"active": None, "previous": None, "generation": 0}
+    assert not registry.history()
+
+    # One deliberate retry trains one candidate and promotes nothing.
+    page.locator(RETRAIN).click()
+    expect(page.get_by_text("Candidate saved; active model unchanged", exact=True)).to_be_visible()
+    expect(page.get_by_text(INTERRUPTED, exact=True)).to_have_count(0)
+    expect(page.locator(RETRAIN)).to_be_enabled()
+    idle(page)
+    assert steps_taken(console.workspace, "training") == 1
+    (candidate,) = registry.candidates()
+    outcome = "Passed" if candidate["accepted"] else "Rejected"
+    receipt = f"Saved candidate: {candidate['id']} | {outcome}"
+    expect(page.get_by_text(receipt, exact=True)).to_be_visible()
     assert registry.state() == {"active": None, "previous": None, "generation": 0}
     assert not registry.history()
 
