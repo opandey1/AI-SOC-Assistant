@@ -17,16 +17,20 @@ so numpy and most other compiled packages fail to load. The console then stops w
 message naming the mismatch, and `python -m pip check` reports those packages as not
 supported on this platform.
 
-The message also says what to do on that computer (`src/python_support.py`). If another
-Python started the console and the project's `.venv` still works, it says to use `.venv`.
-Otherwise it names a CPython 3.12 or 3.11 that can create `.venv` again: one the `py`
-launcher lists, `python3.12` or `python3.11` on PATH, or the Python the running
-environment is based on. If there is none, it asks for CPython 3.12 to be installed
-before anything is deleted. Its pip and start commands run the environment's own Python
-(`.venv\Scripts\python.exe` on Windows, `.venv/bin/python` elsewhere), so they work
-whether or not the environment is activated. A test starts the console in a fresh
-process where numpy, pandas and PyArrow cannot load, and checks that it stops with this
-message before it tries to import any of them.
+The message also says what to do, worked out from files alone (`src/python_support.py`):
+the stopped console starts no other program, and each command it names is for you to run.
+If the numpy record Python found lies outside the environment (put there by PYTHONPATH, a
+`.pth` file or the user site-packages), the environment needs no change: remove that
+setting and start again. If another Python started the console and the project's `.venv`
+records a supported Python with a matching numpy, it says to check that environment
+(`python -m scripts.check_environment`, run with its own Python) and use it. An
+environment is replaced only when its own files show it cannot work: it is moved aside to
+`.venv-old`, a new one is created with the Python running now (by its full path) or with
+one you name, the lock is installed and checked, and `.venv-old` is deleted only once the
+console runs. The commands use the environment's own Python (`.venv\Scripts\python.exe` on
+Windows, `.venv/bin/python` elsewhere), so nothing depends on activating it. A test starts
+the console in a fresh process where numpy, pandas and PyArrow cannot load and no program
+may start, and checks that it stops with this message before it tries any of them.
 
 `requirements.txt` is a lock: it fixes every runtime package at one version, for local
 installs, CI and Docker alike. `python -m scripts.check_environment` tells you whether an
