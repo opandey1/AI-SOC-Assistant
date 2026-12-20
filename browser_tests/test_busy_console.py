@@ -332,6 +332,79 @@ def test_training_stopped_before_it_starts_is_reported_and_can_be_retried(consol
     assert not registry.history()
 
 
+def only_this_run(page):
+    """Nothing on the page is left over from an earlier run, the page just left included.
+
+    Streamlit removes what a run has not drawn only when that run finishes, and a page that
+    waits has not finished: until then it marks those elements stale and fades them. Call
+    this once the wait's status box is visible. Everything above the box is drawn by then,
+    and a long timeout could pass only after the wait had ended. Empty slots (st.empty)
+    are left out: Streamlit marks every one stale while a run is going, and none shows.
+    """
+    leftover = page.locator('[data-stale="true"]:not(:has(> [data-testid="stEmpty"]))')
+    expect(leftover).to_have_count(0, timeout=5_000)
+
+
+@pytest.mark.candidate_evaluation
+def test_model_waiting_for_training_shows_nothing_left_from_triage(console):
+    """C16: Model kept Triage's verdict, evidence and ticket on screen while it waited."""
+
+    page = console.page
+    eligible_cohort(console)
+    workspace(page, "Model")
+    expect(page.locator(RETRAIN)).to_be_enabled()
+    idle(page)
+    with held_call(console, "training"):
+        with reaches(console, "training"):
+            page.locator(RETRAIN).click()
+        workspace(page, "Triage")
+        expect(page.get_by_text("STORED AS TICKET #5", exact=True)).to_be_visible()
+        idle(page)
+        workspace(page, "Model")
+        expect(status_box(page, "Training a separate candidate")).to_be_visible()
+        expect(page.locator(RETRAIN)).to_be_disabled()
+        only_this_run(page)
+        expect(page.locator(".soc-verdict")).to_have_count(0)
+        expect(page.get_by_text("Incident ticket", exact=True)).to_have_count(0)
+        console.screenshot("model-waiting-after-triage")
+    expect(page.get_by_text("Candidate saved; active model unchanged", exact=True)).to_be_visible()
+    expect(page.locator(RETRAIN)).to_be_enabled()
+    idle(page)
+    assert steps_taken(console.workspace, "training") == 1
+
+
+@pytest.mark.candidate_evaluation
+def test_triage_waiting_for_its_ticket_shows_nothing_left_from_model(console):
+    """C16, the other way: Model's candidate controls and report stayed below the wait."""
+
+    page = console.page
+    eligible_cohort(console)
+    workspace(page, "Model")
+    page.locator(RETRAIN).click()
+    expect(page.get_by_text("SELECTED CANDIDATE", exact=True)).to_be_visible()
+    idle(page)
+    workspace(page, "Triage")
+    idle(page)
+    ticket = steps_taken(console.workspace, "ticket") + 1
+    with held_call(console, "ticket", ticket):
+        with reaches(console, "ticket"):
+            page.locator(ANALYZE).click()
+        workspace(page, "Model")
+        expect(page.locator(".st-key-promote_candidate")).to_be_visible()
+        idle(page)
+        workspace(page, "Triage")
+        expect(status_box(page, "Finishing the previous triage request")).to_be_visible()
+        expect(page.locator(ANALYZE)).to_be_disabled()
+        only_this_run(page)
+        expect(page.locator(".st-key-promote_candidate")).to_have_count(0)
+        expect(page.get_by_text("SELECTED CANDIDATE", exact=True)).to_have_count(0)
+        console.screenshot("triage-waiting-after-model")
+    expect(page.get_by_text(f"STORED AS TICKET #{ticket}", exact=True)).to_be_visible()
+    expect(page.locator(ANALYZE)).to_be_enabled()
+    idle(page)
+    assert rows(console, "SELECT COUNT(*) FROM tickets") == [(ticket,)]
+
+
 def open_queue(page, state):
     """The review queue with this filter, and no ticket selected.
 
