@@ -19,8 +19,9 @@ datasets, a running user server, cloud credentials or a saved model artifact.
 
 ## Coverage of the Browser Suite
 
-**18 December 2026:** 49 collected Chromium cases, including the
-[21 busy-console cases](#a-busy-console---17-december-2026). The counts below
+**20 December 2026:** 50 collected Chromium cases, including the
+[22 busy-console cases](#a-busy-console---17-december-2026); the D5 case is the
+newest. On 18 December there were 49, and 21 busy-console cases. The counts below
 record the suite at each earlier milestone.
 
 **16 parameterized console cases**: four workflows at four widths, each with a fresh
@@ -584,8 +585,8 @@ that no earlier test could see, because each test waited for the app to finish.
   that save and reports the same result. A different review sent in the meantime is kept
   as well, and saved after it.
 
-**Current module:** `test_busy_console.py` has **21 cases at 1440 px**: the original
-eight below, ten for C14, and three review follow-ups. These are ordering checks,
+**Current module:** `test_busy_console.py` has **22 cases at 1440 px**: the original
+eight below, ten for C14, three review follow-ups and one for D5. These are ordering checks,
 not layout checks. Another connection holds a database while the test makes both changes. The
 console logs when a run starts and when it begins to save a review, and the lock is released
 only once it has received both. The log comes from `step_log.py`, which Python loads from the
@@ -738,3 +739,22 @@ the callback and the full browser suite ran alongside; the diagnostic did not me
 either changed the outcome. With Codex's separate 151, 265 stored reviews in a row were
 confirmed. The six non-saves are the documented limit above, not the two earlier missing
 confirmations, which remain unexplained and open (C15).
+
+### D5: training stopped before it starts (20 December 2026)
+
+A Retrain press claims its training request before any work starts. If Streamlit stops
+that run in between, because the analyst has moved on, the press's `finally` block
+records "Training did not run. The request was interrupted. Try again.", and Model shows
+it under "Candidate training failed". No case reached that message until now; it was
+found while capturing the Figma reference state 19-INTERRUPTED.
+
+Case 22 holds that moment. The step logger logs "claimed" once a press has taken a
+training request, and holds there while the test keeps its hold file; it logs "settled"
+once that request has an outcome. Cases 16-18 hold registration inside
+`create_candidate`, where training has already run, so they cannot reach this message.
+`tests/test_browser_harness.py` checks that only a training claim that was taken is
+logged, and that "settled" follows its outcome.
+
+| Case | Action | Required outcome |
+|---|---|---|
+| 22 | Hold a claimed training request; go to Triage, which a new run draws meanwhile; release, wait until the request has settled, return to Model | "Candidate training failed" with the interruption message, and no waiting status. Retrain is enabled. No training call, and no candidate, selection, generation or history change. One deliberate retry trains exactly one candidate, shows its receipt and promotes nothing. |
