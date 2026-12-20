@@ -57,6 +57,7 @@ DEFAULT_DATABASE = PROJECT_ROOT / "state" / "soc_feedback.db"
 DEFAULT_MODEL = PROJECT_ROOT / "models" / "soc_model.joblib"
 REGISTRY_ROOT = Path(os.environ.get("SOC_MODEL_REGISTRY", PROJECT_ROOT / "models" / "registry"))
 LOGGER = logging.getLogger(__name__)
+WORKSPACES = ("Triage", "Review queue", "Model")
 
 GOVERNANCE_ERROR_MESSAGES = {
     GovernanceReason.REGISTRY_NOT_INITIALIZED: "No candidate registry exists yet. Train a candidate first.",
@@ -583,7 +584,7 @@ st.html(
 
 view = st.segmented_control(
     "Workspace",
-    ["Triage", "Review queue", "Model"],
+    list(WORKSPACES),
     default="Triage",
     required=True,
     width="stretch",
@@ -597,11 +598,20 @@ review_error = answer_reviews(
         "Reselect the ticket and try again."
     )
 )
+# Reserved in every run, so that the workspace slots below keep their positions.
+review_error_slot = st.empty()
 if review_error and view != "Review queue":
-    st.error(review_error)
+    review_error_slot.error(review_error)
+
+# One slot per workspace, in a fixed order: this run draws in its own and empties the
+# others. Streamlit removes a previous run's elements only when a run finishes, and a
+# container drawn where another stood keeps that one's children until then. A run that
+# waits for earlier work (wait_for_operation) would otherwise show the workspace the
+# analyst has just left, faded, around its status (C16).
+workspace_slots = {name: st.container() if name == view else st.empty() for name in WORKSPACES}
 
 if view == "Triage":
-    with st.container(key="triage_workspace", gap=18):
+    with workspace_slots["Triage"], st.container(key="triage_workspace", gap=18):
         st.header("Connection triage")
         st.caption(
             "NSL-KDD-shaped connection data. Only generated alert tickets enter the review queue."
@@ -807,7 +817,7 @@ if view == "Triage":
 
 elif view == "Review queue":
     queue_summary = store.summary()
-    with st.container(key="review_workspace", gap=18):
+    with workspace_slots["Review queue"], st.container(key="review_workspace", gap=18):
         st.header("Analyst review queue")
         st.caption(
             "Only generated alert tickets are stored in SQLite; cleared connections are not. "
@@ -1002,7 +1012,7 @@ elif view == "Review queue":
                     st.json(selected.evidence)
 
 else:
-    with st.container(key="model_operations", gap=18):
+    with workspace_slots["Model"], st.container(key="model_operations", gap=18):
         st.header("Model operations")
         st.caption(
             "Fold analyst-reviewed false positives into a weighted retraining run. "
@@ -1335,74 +1345,79 @@ else:
                     )
             with st.expander("Model selection history", icon=":material/history:"):
                 st.json(registry.history())
-    if st.session_state.last_retrain_report:
-        report = st.session_state.last_retrain_report
-        governance = report.get("feedback_governance")
-        weights = governance.get("weights") if isinstance(governance, dict) else None
-        requested = report.get("feedback_weight")
-        plan_rows = weight_plan_rows(weights, requested)
-        # Reports from before the per-class budgets (governance version 1) have one total.
-        legacy = (
-            tuple(weights.get(key) for key in ("effective_weight", "total_weight", "total_cap"))
-            if isinstance(weights, dict) and governance.get("version") == 1
-            else ()
-        )
-        if plan_rows:
-            st.caption(
-                f"Requested feedback weight {requested:.2f}. Effective per-row weight by class: "
-                + "; ".join(
-                    f"{family.upper()} {effective:.4f} ({total:.2f} of a {budget:.2f} budget)"
-                    for family, effective, total, budget in plan_rows
+    with workspace_slots["Model"]:  # the selected candidate's report
+        if st.session_state.last_retrain_report:
+            report = st.session_state.last_retrain_report
+            governance = report.get("feedback_governance")
+            weights = governance.get("weights") if isinstance(governance, dict) else None
+            requested = report.get("feedback_weight")
+            plan_rows = weight_plan_rows(weights, requested)
+            # Reports from before the per-class budgets (governance version 1) have one total.
+            legacy = (
+                tuple(weights.get(key) for key in ("effective_weight", "total_weight", "total_cap"))
+                if isinstance(weights, dict) and governance.get("version") == 1
+                else ()
+            )
+            if plan_rows:
+                st.caption(
+                    f"Requested feedback weight {requested:.2f}. Effective per-row weight by class: "
+                    + "; ".join(
+                        f"{family.upper()} {effective:.4f} ({total:.2f} of a {budget:.2f} budget)"
+                        for family, effective, total, budget in plan_rows
+                    )
+                    + "."
                 )
-                + "."
+            elif legacy and all(is_finite_number(value) for value in (requested, *legacy)):
+                effective, total, cap = legacy
+                st.caption(
+                    f"Requested feedback weight {requested:.2f}; effective per-row weight "
+                    f"{effective:.4f}; total {total:.2f} / {cap:.2f} budget."
+                )
+            delta = report["updated_macro_f1"] - report["baseline_macro_f1"]
+            st.html(ui.section_label("SELECTED CANDIDATE"))
+            if not candidate["accepted"]:
+                st.warning("Rejected: " + ", ".join(candidate["reasons"]))
+            st.html(
+                ui.tile_row(
+                    [
+                        ui.tile(
+                            "VERSION",
+                            report["model_version"][-12:],
+                            "full version in report",
+                            small=True,
+                        ),
+                        ui.tile(
+                            "CORRECTED BEFORE",
+                            f"{report['feedback_corrected_before']}/{report['feedback_examples']}",
+                            "baseline model",
+                        ),
+                        ui.tile(
+                            "CORRECTED AFTER",
+                            f"{report['feedback_corrected_after']}/{report['feedback_examples']}",
+                            "candidate model",
+                            color=ui.TOKENS["status-ok"],
+                        ),
+                        ui.tile(
+                            "MACRO F1",
+                            f"{report['updated_macro_f1']:.2%}",
+                            f"{100 * delta:+.2f} pp vs baseline",
+                            color=ui.TOKENS[
+                                (
+                                    "status-ok"
+                                    if candidate["accepted"] and delta >= 0
+                                    else "status-warn"
+                                )
+                            ],
+                        ),
+                    ]
+                )
             )
-        elif legacy and all(is_finite_number(value) for value in (requested, *legacy)):
-            effective, total, cap = legacy
-            st.caption(
-                f"Requested feedback weight {requested:.2f}; effective per-row weight "
-                f"{effective:.4f}; total {total:.2f} / {cap:.2f} budget."
+            st.download_button(
+                "Download retraining report",
+                data=json.dumps(report, indent=2),
+                file_name="retrain_report.json",
+                mime="application/json",
+                icon=":material/download:",
             )
-        delta = report["updated_macro_f1"] - report["baseline_macro_f1"]
-        st.html(ui.section_label("SELECTED CANDIDATE"))
-        if not candidate["accepted"]:
-            st.warning("Rejected: " + ", ".join(candidate["reasons"]))
-        st.html(
-            ui.tile_row(
-                [
-                    ui.tile(
-                        "VERSION",
-                        report["model_version"][-12:],
-                        "full version in report",
-                        small=True,
-                    ),
-                    ui.tile(
-                        "CORRECTED BEFORE",
-                        f"{report['feedback_corrected_before']}/{report['feedback_examples']}",
-                        "baseline model",
-                    ),
-                    ui.tile(
-                        "CORRECTED AFTER",
-                        f"{report['feedback_corrected_after']}/{report['feedback_examples']}",
-                        "candidate model",
-                        color=ui.TOKENS["status-ok"],
-                    ),
-                    ui.tile(
-                        "MACRO F1",
-                        f"{report['updated_macro_f1']:.2%}",
-                        f"{100 * delta:+.2f} pp vs baseline",
-                        color=ui.TOKENS[
-                            "status-ok" if candidate["accepted"] and delta >= 0 else "status-warn"
-                        ],
-                    ),
-                ]
-            )
-        )
-        st.download_button(
-            "Download retraining report",
-            data=json.dumps(report, indent=2),
-            file_name="retrain_report.json",
-            mime="application/json",
-            icon=":material/download:",
-        )
 
 finish_run()
