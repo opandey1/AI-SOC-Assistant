@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -113,8 +114,9 @@ def test_this_environment_passes():
     assert python_support.environment_problem() is None
 
 
-# The project's environment, from its own files (Codex's E15 review, 11:56Z): nothing in it
-# is run, so a timeout cannot be taken for damage, and no untrusted program is started.
+# The project's environment, from its own files (Codex's reviews at 11:56Z and 13:19Z):
+# nothing in it is run, so no timeout can be taken for damage and no untrusted program
+# starts. What cannot be read is not known, and not knowing is not damage.
 
 
 def _venv(root, *, version="3.12.14", key="version", home=None, numpy="cp312", posix=False):
@@ -142,6 +144,10 @@ def _venv(root, *, version="3.12.14", key="version", home=None, numpy="cp312", p
         tags = f"Tag: {numpy}-{numpy}-win_amd64\n" if numpy else ""
         (record / "WHEEL").write_text(f"Wheel-Version: 1.0\n{tags}", encoding="utf-8")
     return venv
+
+
+def _site(venv):
+    return venv / "Lib" / "site-packages"
 
 
 @pytest.mark.parametrize("posix", [False, True])
@@ -186,6 +192,57 @@ def test_what_the_environment_s_files_show(tmp_path, files, expected):
     assert python_support.read_venv(venv) == python_support.Venv(*expected)
 
 
+@pytest.mark.parametrize(
+    "damage, detail",
+    [
+        ("invalid UTF-8", "has a numpy record that cannot be read"),
+        ("a folder where the file is", "has a numpy record that cannot be read"),
+        ("two records", "has more than one numpy record"),
+        ("a file where the folder is", "has a site-packages folder that cannot be read"),
+    ],
+)
+def test_a_numpy_record_that_cannot_be_read_is_unknown_not_damage(tmp_path, damage, detail):
+    venv = _venv(tmp_path)
+    wheel = _site(venv) / "numpy-1.26.4.dist-info" / "WHEEL"
+    if damage == "invalid UTF-8":
+        wheel.write_bytes(b"Wheel-Version: 1.0\nTag: cp3\xff\xfe-none-any\n")
+    elif damage == "a folder where the file is":  # read like a permission failure
+        wheel.unlink()
+        wheel.mkdir()
+    elif damage == "two records":
+        (_site(venv) / "numpy-1.26.3.dist-info").mkdir()
+    else:
+        shutil.rmtree(_site(venv))
+        _site(venv).write_text("", encoding="utf-8")
+    project = python_support.read_venv(venv)
+    assert project == python_support.Venv("unreadable", detail, (3, 12))
+    message = python_support.advise(project=project, running_here=False)
+    assert message.startswith(f"The project's `.venv` {detail}, so it is kept as it is.")
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0,
+    reason="permissions that refuse reading need POSIX and a user other than root",
+)
+def test_a_numpy_record_without_read_permission_is_unknown(tmp_path):
+    venv = _venv(tmp_path)
+    wheel = _site(venv) / "numpy-1.26.4.dist-info" / "WHEEL"
+    wheel.chmod(0)
+    try:
+        assert python_support.read_venv(venv).state == "unreadable"
+    finally:
+        wheel.chmod(0o600)
+
+
+def test_an_unreadable_wheel_file_here_is_nothing_to_compare(monkeypatch):
+    class Garbled(_Distribution):
+        def read_text(self, name):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(python_support.metadata, "distribution", lambda name: Garbled(None))
+    assert python_support.numpy_build() is None
+
+
 def test_an_environment_whose_base_python_is_gone_is_damaged(tmp_path):
     gone = tmp_path / "Python312"
     venv = _venv(tmp_path, home=gone)
@@ -214,19 +271,28 @@ class _Found:
         return self.folder / path
 
 
-def test_a_numpy_record_found_outside_this_environment(monkeypatch, tmp_path):
-    assert python_support.numpy_outside_environment() is None  # this environment's own
-    monkeypatch.setattr(python_support.metadata, "distribution", lambda name: _Found(tmp_path))
-    assert python_support.numpy_outside_environment() == tmp_path.resolve()
-    inside = Path(sys.prefix) / "site-packages"
-    monkeypatch.setattr(python_support.metadata, "distribution", lambda name: _Found(inside))
-    assert python_support.numpy_outside_environment() is None
+def test_the_numpy_record_that_loaded_here_is_this_interpreter_s_own():
+    origin, folder = python_support.numpy_origin()
+    assert origin == "own" and folder in python_support.own_site_packages()
 
+
+def test_a_record_beneath_the_prefix_in_another_version_s_folder_is_foreign(monkeypatch, tmp_path):
+    # Codex's 13:19Z case: a 3.12 environment whose own lib/python3.12/site-packages is
+    # sound, with lib/python3.11/site-packages (a cp311 record) first on Python's path.
+    own = (tmp_path / "lib" / "python3.12" / "site-packages").resolve()
+    other = tmp_path / "lib" / "python3.11" / "site-packages"
+    monkeypatch.setattr(python_support.metadata, "distribution", lambda name: _Found(other))
+    assert python_support.numpy_origin(own={own}) == ("foreign", other.resolve())
+    monkeypatch.setattr(python_support.metadata, "distribution", lambda name: _Found(own))
+    assert python_support.numpy_origin(own={own}) == ("own", own)
+
+
+def test_a_numpy_record_that_cannot_be_placed_is_unknown(monkeypatch):
     def missing(name):
         raise python_support.metadata.PackageNotFoundError(name)
 
     monkeypatch.setattr(python_support.metadata, "distribution", missing)
-    assert python_support.numpy_outside_environment() is None
+    assert python_support.numpy_origin() == ("unknown", None)
 
 
 class _Unreadable:
@@ -296,15 +362,75 @@ def test_a_python_that_cannot_create_the_environment_is_not_named(tmp_path, why)
     assert python_support.independent_base(venv, **arguments) is None
 
 
-# What the console says (Codex's E15 review): keep a working environment, and replace a
-# damaged one only by moving it aside, building and checking the new one, then deleting it.
+def _link_folder(link, target):
+    """A folder link: a junction on Windows (no privilege needed), a symlink elsewhere."""
+
+    try:
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except (OSError, ImportError, AttributeError) as error:
+        pytest.skip(f"folder links cannot be made here: {error}")
+
+
+@pytest.mark.parametrize("direction", ["in the venv, resolving out", "out of it, resolving in"])
+def test_a_python_linked_into_or_out_of_the_venv_is_not_named(tmp_path, direction):
+    # Codex's 13:19Z case: the path named must be outside the environment, and so must the
+    # file it resolves to.
+    venv = tmp_path / ".venv"
+    venv.mkdir()
+    outside = tmp_path / "Python312"
+    outside.mkdir()
+    (outside / "python.exe").write_bytes(b"")
+    named = python_support.independent_base(venv, executable=str(outside / "python.exe"))
+    assert named == python_support.Interpreter(str(outside / "python.exe"), RUNNING)
+    if direction == "in the venv, resolving out":
+        _link_folder(venv / "Scripts", outside)
+        executable = venv / "Scripts" / "python.exe"
+    else:
+        (venv / "Scripts").mkdir()
+        (venv / "Scripts" / "python.exe").write_bytes(b"")
+        _link_folder(tmp_path / "linked", venv / "Scripts")
+        executable = tmp_path / "linked" / "python.exe"
+    assert executable.is_file()
+    assert python_support.independent_base(venv, executable=str(executable)) is None
+
+
+def test_a_python_resolving_to_a_network_share_is_not_named(monkeypatch, tmp_path):
+    executable = tmp_path / "python.exe"
+    executable.write_bytes(b"")
+    real = Path.resolve
+
+    def resolve(self, strict=False):
+        if self == executable:
+            return PureWindowsPath(r"\\server\share\python.exe")
+        return real(self, strict)
+
+    monkeypatch.setattr(python_support.Path, "resolve", resolve)
+    assert python_support.independent_base(tmp_path / ".venv", executable=str(executable)) is None
+
+
+def test_the_old_environment_gets_a_name_nothing_uses(tmp_path):
+    venv = tmp_path / ".venv"
+    assert python_support.backup_name(venv) == ".venv-old"
+    (tmp_path / ".venv-old").mkdir()  # an earlier attempt's backup
+    assert python_support.backup_name(venv) == ".venv-old-2"
+    (tmp_path / ".venv-old-2").write_text("", encoding="utf-8")  # a file takes the name too
+    assert python_support.backup_name(venv) == ".venv-old-3"
+
+
+# What the console says (Codex's reviews): keep a working environment; check from a clean
+# shell when the running interpreter and the files disagree; replace a damaged environment
+# only by moving it to an unused name, building and checking the new one, then deleting it.
 
 OWN = {True: r".venv\Scripts\python.exe", False: ".venv/bin/python"}
 CHOSEN = python_support.Interpreter(r"C:\Program Files\Python312\python.exe", (3, 12))
 
 
 def _advice(*, state="usable", detail="", version=(3, 12), windows=True, **situation):
-    situation = {"running_here": False, "outside": None, "base": None, **situation}
     project = python_support.Venv(state, detail, version)
     return python_support.advise(project=project, windows=windows, **situation)
 
@@ -323,28 +449,34 @@ def _moves_nothing(message):
         assert step not in message
 
 
-def _replaces(message, windows):
-    """Moved aside, then created, installed, checked and started; deleted only after that."""
+def _replaces(message, windows, backup=".venv-old", find=False):
+    """Choose the Python, move the old environment to an unused name (stopping if that
+    fails), create, install, check and start; delete the old one only after all that."""
 
+    move = f"Rename-Item .venv {backup}" if windows else f"test ! -e {backup} && mv .venv {backup}"
+    back = f"Rename-Item {backup} .venv" if windows else f"test ! -e .venv && mv {backup} .venv"
     order = [
-        "Rename-Item .venv .venv-old" if windows else "mv .venv .venv-old",
+        *(["Find a CPython 3.12 or 3.11", "Do this before moving anything."] if find else []),
+        f"`{move}`. If that fails, stop here: nothing has changed.",
         "-m venv .venv`",
         f"`{OWN[windows]} -m pip install -r requirements.txt`",
         f"`{OWN[windows]} -m scripts.check_environment`",
         f"`{OWN[windows]} -m streamlit run streamlit_app.py`",
-        "Delete `.venv-old` once the console runs.",
-        "If the new environment does not work, delete it and rename `.venv-old` back to `.venv`.",
+        f"Delete `{backup}` only once the check reports no problems and the console runs.",
+        f"To go back instead, delete the new `.venv`, then `{back}`.",
     ]
-    place = message.index(order[0])  # the replacement starts by moving the old one aside
+    place = message.index(order[0])
     for text in order[1:]:
         place = message.index(text, place + 1)  # each step follows the one before
-    assert message.count("Delete") == 1 and "delete `.venv`" not in message.lower()
+    assert message.count("Delete") == 1
+    if backup != ".venv-old":
+        assert ".venv-old`" not in message and ".venv-old " not in message
     _commands(message, windows)
 
 
 @pytest.mark.parametrize("on_pythonpath", [True, False])
 def test_a_numpy_record_from_outside_leaves_the_environment_alone(tmp_path, on_pythonpath):
-    # Codex's case: a sound .venv with a stray record put first on Python's path.
+    # Codex's 11:56Z case: a sound .venv with a stray record first on Python's path.
     folder = (tmp_path / "site").resolve()
     pythonpath = os.pathsep.join(["unrelated", str(folder)]) if on_pythonpath else "unrelated"
     source = (
@@ -353,11 +485,13 @@ def test_a_numpy_record_from_outside_leaves_the_environment_alone(tmp_path, on_p
         else "something adds that folder to Python's path: PYTHONPATH, a .pth file or the user "
         "site-packages"
     )
-    message = _advice(running_here=True, outside=folder, base=CHOSEN, pythonpath=pythonpath)
+    message = _advice(
+        running_here=True, origin="foreign", folder=folder, base=CHOSEN, pythonpath=pythonpath
+    )
     assert message == (
-        f"That numpy record is in `{folder}`, outside this environment, and {source}. The "
-        "environment itself needs no change: remove what adds that folder, or open a new "
-        "shell without it, and start the console again."
+        f"That numpy record is in `{folder}`, outside this environment's own site-packages, "
+        f"and {source}. The environment itself needs no change: remove what adds that folder, "
+        "or open a new shell without it, and start the console again."
     )
 
 
@@ -365,7 +499,7 @@ def test_a_numpy_record_from_outside_leaves_the_environment_alone(tmp_path, on_p
 def test_a_working_project_venv_is_checked_and_used(windows):
     # The console was started by another Python (here, say, the Store's 3.13).
     own = OWN[windows]
-    message = _advice(windows=windows, base=CHOSEN)
+    message = _advice(windows=windows, running_here=False, base=CHOSEN)
     assert message == (
         "The project's `.venv` records Python 3.12 and a numpy built for it, so nothing needs "
         f"deleting. From the project folder, check it with `{own} -m scripts.check_environment`"
@@ -376,7 +510,7 @@ def test_a_working_project_venv_is_checked_and_used(windows):
 
 
 def test_a_project_venv_without_numpy_gets_the_lock():
-    message = _advice(state="no numpy")
+    message = _advice(state="no numpy", running_here=False)
     assert message.startswith("The project's `.venv` records Python 3.12 but has no numpy yet.")
     assert rf"`{OWN[True]} -m pip install -r requirements.txt`" in message
     _moves_nothing(message)
@@ -386,13 +520,15 @@ def test_a_project_venv_without_numpy_gets_the_lock():
 @pytest.mark.parametrize("windows", [True, False])
 def test_an_unreadable_project_venv_is_checked_before_anything_moves(windows):
     detail = "has no `pyvenv.cfg` that names its Python version"
-    message = _advice(state="unreadable", detail=detail, version=None, windows=windows)
+    message = _advice(
+        state="unreadable", detail=detail, version=None, windows=windows, running_here=False
+    )
     assert message.startswith(
         f"The project's `.venv` {detail}, so it is kept as it is. From the project folder, "
         f"check it with `{OWN[windows]} -m scripts.check_environment`. Only if that cannot run "
         "or reports a problem, replace it without losing it."
     )
-    _replaces(message, windows)
+    _replaces(message, windows, find=True)
 
 
 @pytest.mark.parametrize("windows", [True, False])
@@ -402,49 +538,94 @@ def test_a_damaged_project_venv_is_replaced_without_losing_it(windows, running_h
     message = _advice(state="damaged", detail=detail, windows=windows, running_here=running_here)
     lead = "This is the project's `.venv`." if running_here else f"The project's `.venv` {detail}."
     assert message.startswith(f"{lead} Replace it without losing it. Stop the console if it is")
-    _replaces(message, windows)
+    _replaces(message, windows, find=True)
 
 
-def test_the_replacement_names_the_exact_python_found():
-    message = _advice(state="damaged", running_here=True, base=CHOSEN)
+@pytest.mark.parametrize("origin", ["own", "unknown"])
+@pytest.mark.parametrize("state", ["usable", "no numpy", "unreadable"])
+def test_a_running_venv_whose_files_disagree_is_checked_from_a_clean_shell_first(origin, state):
+    # Codex's 13:19Z case: the running interpreter found a bad numpy, but the environment's
+    # own files are sound (or the record's place is unknown). A setting around it is as
+    # likely as damage within it.
+    message = _advice(state=state, running_here=True, origin=origin, windows=False)
+    why = (
+        "where its numpy record lies cannot be told"
+        if origin == "unknown"
+        else "its own files show nothing wrong"
+    )
+    assert message.startswith(
+        f"This is the project's `.venv`, but {why}. First check it from a new shell without "
+        "PYTHONPATH or other Python settings: from the project folder, "
+        "`.venv/bin/python -m scripts.check_environment`. Only if that still reports this "
+        "problem, replace it without losing it."
+    )
+    _replaces(message, windows=False, find=True)
+
+
+def test_an_unknown_origin_in_damaged_files_is_still_checked_first():
+    message = _advice(state="damaged", detail="x", running_here=True, origin="unknown")
+    assert message.startswith("This is the project's `.venv`, but where its numpy record lies")
+
+
+def test_an_unsupported_running_venv_is_replaced_whatever_its_files_say():
+    # A POSIX venv whose python link now leads to 3.13 still records 3.12 and a sound
+    # numpy; the running interpreter is the evidence.
+    message = _advice(state="usable", running_here=True, problem="version", windows=False)
+    assert message.startswith("This is the project's `.venv`. Replace it without losing it.")
+    _replaces(message, windows=False, find=True)
+
+
+def test_the_replacement_names_the_exact_python_and_an_unused_backup():
+    message = _advice(state="damaged", running_here=True, base=CHOSEN, backup=".venv-old-2")
     assert message == (
         "This is the project's `.venv`. Replace it without losing it. Stop the console if it "
         "is running, then, from the project folder:\n\n"
-        "1. Move the old environment aside: `Rename-Item .venv .venv-old`.\n"
+        "1. Move the old environment aside under a name not yet used: "
+        "`Rename-Item .venv .venv-old-2`. If that fails, stop here: nothing has changed.\n"
         "2. Create a new one with this Python 3.12: "
         r"`& 'C:\Program Files\Python312\python.exe' -m venv .venv`." + "\n"
         r"3. Install the lock with its own Python, `.venv\Scripts\python.exe -m pip install -r "
         r"requirements.txt`, and check it with `.venv\Scripts\python.exe -m "
         "scripts.check_environment`.\n"
         r"4. Start the console with `.venv\Scripts\python.exe -m streamlit run streamlit_app.py`."
-        "\n\nDelete `.venv-old` once the console runs. If the new environment does not work, "
-        "delete it and rename `.venv-old` back to `.venv`."
+        "\n\nDelete `.venv-old-2` only once the check reports no problems and the console runs. "
+        "To go back instead, delete the new `.venv`, then `Rename-Item .venv-old-2 .venv`."
     )
+    _replaces(message, windows=True, backup=".venv-old-2")
+
+
+def test_posix_moves_refuse_a_name_that_is_taken():
+    # mv into an existing folder would move .venv inside it; test ! -e stops first.
+    message = _advice(state="damaged", running_here=True, backup=".venv-old-3", windows=False)
+    assert "`test ! -e .venv-old-3 && mv .venv .venv-old-3`" in message
+    assert "`test ! -e .venv && mv .venv-old-3 .venv`" in message
+    _replaces(message, windows=False, backup=".venv-old-3", find=True)
 
 
 @pytest.mark.parametrize("windows", [True, False])
-def test_without_a_python_to_name_the_operator_finds_one(windows):
+def test_without_a_python_to_name_the_operator_finds_one_first(windows):
     # Codex's environment: no py launcher, and a bare `python` that is the Store's 3.13. No
-    # launcher or alias is assumed: the operator gives a full path.
+    # launcher or alias is assumed: the operator gives a full path, chosen before any move.
     message = _advice(state="damaged", running_here=True, windows=windows)
     if windows:
         assert (
-            "with a CPython 3.12 or 3.11, named by its full path (`py -0p` lists the ones the "
-            "Python launcher knows, if it is installed; if there is none, install CPython 3.12 "
-            r"first): `& 'C:\path\to\python.exe' -m venv .venv`." in message
+            "1. Find a CPython 3.12 or 3.11 and note its full path (`py -0p` lists the ones the "
+            "Python launcher knows, if it is installed; if there is none, install CPython 3.12). "
+            "Do this before moving anything." in message
         )
+        assert r"Create a new one with it: `& 'C:\path\to\python.exe' -m venv .venv`." in message
     else:
         assert (
-            "named by its full path (`command -v python3.12 python3.11` shows the ones on PATH; "
-            "if there is none, install CPython 3.12 first): `/path/to/python3.12 -m venv .venv`."
-            in message
+            "(`command -v python3.12 python3.11` shows the ones on PATH; if there is none, "
+            "install CPython 3.12). Do this before moving anything." in message
         )
-    _replaces(message, windows)
+        assert "Create a new one with it: `/path/to/python3.12 -m venv .venv`." in message
+    _replaces(message, windows, find=True)
 
 
-def test_without_a_project_venv_one_is_created(tmp_path):
+def test_without_a_project_venv_one_is_created():
     base = python_support.Interpreter("/opt/python 3.12/bin/python3.12", (3, 12))
-    message = _advice(state="missing", version=None, windows=False, base=base)
+    message = _advice(state="missing", version=None, windows=False, running_here=False, base=base)
     assert message == (
         "There is no project `.venv` yet. From the project folder:\n\n"
         "1. Create a new one with this Python 3.12: "
@@ -453,6 +634,7 @@ def test_without_a_project_venv_one_is_created(tmp_path):
         "requirements.txt`, and check it with `.venv/bin/python -m scripts.check_environment`.\n"
         "3. Start the console with `.venv/bin/python -m streamlit run streamlit_app.py`."
     )
+    assert "moving" not in _advice(state="missing", version=None, running_here=False)
 
 
 def test_the_way_out_reads_the_files_here(tmp_path):
@@ -463,6 +645,16 @@ def test_the_way_out_reads_the_files_here(tmp_path):
     # No .venv at all: this Python, by its own path, creates one.
     message = python_support.way_out(tmp_path / "none", windows=True)
     assert f"`{python_support._command(BASE, True)} -m venv .venv`" in message
+
+
+def test_the_way_out_moves_a_damaged_venv_to_a_name_not_yet_used(tmp_path):
+    venv = _venv(tmp_path, version="3.13.1")
+    (tmp_path / ".venv-old").mkdir()  # left by an earlier attempt
+    message = python_support.way_out(venv, windows=False)
+    assert message.startswith(
+        "The project's `.venv` records Python 3.13, which this project does not support."
+    )
+    _replaces(message, windows=False, backup=".venv-old-2")
 
 
 @pytest.fixture
@@ -543,8 +735,10 @@ def test_the_console_checks_its_python_before_importing_anything_else():
 # are written; it cannot see an import inside a try, or one between the check and st.stop().
 # Here the console runs in a fresh interpreter, where numpy, pandas and PyArrow have not
 # been loaded, and they cannot load until it has stopped, as in an environment whose numpy
-# was installed for another Python. Every attempt is recorded, even one the app catches, and
-# so is any program started before the stop.
+# was installed for another Python. Every attempt is recorded, even one the app catches. So
+# is any program started while the app runs: the refusal is armed after Streamlit and
+# AppTest are imported (Codex, 13:19Z), since platform.system() may run `ver` on Windows
+# while they load, and no command is allowed.
 FRESH_CONSOLE = """
 import importlib.abc
 import json
@@ -582,8 +776,6 @@ def refuse_programs(owner, name):
 
 sys.meta_path.insert(0, Refuse())
 sys.path.insert(0, site)  # its numpy record names another Python
-for owner, name in [(subprocess.Popen, "__init__"), (os, "system"), (os, "popen")]:
-    refuse_programs(owner, name)
 
 import streamlit
 from streamlit.testing.v1 import AppTest
@@ -597,6 +789,8 @@ def stop_and_record():
 
 
 streamlit.stop = stop_and_record
+for owner, name in [(subprocess.Popen, "__init__"), (os, "system"), (os, "popen")]:
+    refuse_programs(owner, name)
 app = AppTest.from_file(script, default_timeout=60).run()
 print(
     json.dumps(
@@ -642,26 +836,30 @@ def test_a_mismatched_console_stops_before_numpy_or_pandas_load(tmp_path):
     assert result["preloaded"] == []  # else an import would never reach the refusal
     assert result["refused"] == [] and result["started"] == []
     assert result["stopped"] and result["exceptions"] == [] and result["drawn"] == 0
-    # The stray record is outside the running environment, so nothing is to be replaced.
+    # The stray record is outside this interpreter's own site-packages, so nothing is to
+    # be replaced.
     folder = (tmp_path / "site").resolve()
     assert result["errors"] == [
         f"This environment runs Python {RUNNING[0]}.{RUNNING[1]}, but its numpy 1.26.4 was "
         f"installed for Python {OTHER[0]}.{OTHER[1]}, so it cannot load. That numpy record is "
-        f"in `{folder}`, outside this environment, and something adds that folder to Python's "
-        "path: PYTHONPATH, a .pth file or the user site-packages. The environment itself needs "
-        "no change: remove what adds that folder, or open a new shell without it, and start "
-        "the console again."
+        f"in `{folder}`, outside this environment's own site-packages, and something adds that "
+        "folder to Python's path: PYTHONPATH, a .pth file or the user site-packages. The "
+        "environment itself needs no change: remove what adds that folder, or open a new "
+        "shell without it, and start the console again."
     ]
 
 
-def test_the_fresh_console_sees_an_import_that_the_app_catches(tmp_path):
-    # The check above must not pass because an attempt went unseen.
+def test_the_fresh_console_sees_what_the_app_catches(tmp_path):
+    # The check above must not pass because an attempt went unseen: an import the app
+    # catches, and a program it starts, are both recorded.
     script = tmp_path / "early.py"
     script.write_text(
-        "import streamlit as st\n\ntry:\n    import pandas\nexcept ImportError:\n    pass\n"
+        "import os\n\nimport streamlit as st\n\ntry:\n    import pandas\nexcept ImportError:\n"
+        "    pass\ntry:\n    os.system('ver')\nexcept OSError:\n    pass\n"
         "st.error('stopped')\nst.stop()\n",
         encoding="utf-8",
     )
     result = _fresh_console(script, tmp_path)
     assert result["refused"] == ["pandas"]
+    assert result["started"] == ["system('ver',)"]
     assert result["stopped"] and result["errors"] == ["stopped"]

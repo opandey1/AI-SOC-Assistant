@@ -9,10 +9,12 @@ reason instead; ``scripts/check_environment.py`` reports it too.
 
 The reason ends with what to do (:func:`way_out`), worked out from files alone: the
 running interpreter's own facts, the project's ``.venv/pyvenv.cfg`` and numpy record, and
-where the numpy record that was found lies. No other program is run to learn more, so a
-stopped console executes nothing; the commands it names are for the operator to run. An
-environment is replaced only when its own files show that it cannot work, and it is moved
-aside, not deleted, until the new one has been checked.
+whether the numpy record that loaded lies in this interpreter's own site-packages. No other
+program is run to learn more, so a stopped console executes nothing; the commands it names
+are for the operator to run. Not knowing is not damage: an environment is replaced only
+when its own files, or the running interpreter that is that environment, show that it
+cannot work, and then it is moved aside under an unused name and kept until its
+replacement has been checked and the console runs.
 
 Only the standard library is imported here, so the check works when numpy cannot load.
 """
@@ -21,9 +23,12 @@ from __future__ import annotations
 
 import os
 import shlex
+import site
 import sys
+import sysconfig
 from dataclasses import dataclass
 from importlib import metadata
+from itertools import count
 from pathlib import Path, PurePath
 
 SUPPORTED = ((3, 11), (3, 12))
@@ -52,27 +57,35 @@ class Interpreter:
         return f"Python {self.version[0]}.{self.version[1]}"
 
 
+class Unreadable(Exception):
+    """Part of an environment's files cannot be read; what it says is not known."""
+
+
 def numpy_build() -> tuple[str, set[str]] | None:
     """numpy's version and the Python tags of the wheel it was installed from.
 
     None when numpy is not installed, or when its metadata records no wheel tags (a conda
-    or source install): then there is nothing to compare.
+    or source install) or cannot be read: then there is nothing to compare.
     """
 
     try:
         distribution = metadata.distribution("numpy")
-    except metadata.PackageNotFoundError:
+        wheel = distribution.read_text("WHEEL") or ""
+    except (metadata.PackageNotFoundError, OSError, UnicodeDecodeError):
         return None
-    return _build(distribution)
+    pythons = _tags(wheel)
+    return (distribution.version, pythons) if pythons else None
 
 
-def _build(distribution: metadata.Distribution) -> tuple[str, set[str]] | None:
+def _tags(wheel: str) -> set[str]:
+    """The Python tags in a wheel's WHEEL file."""
+
     pythons: set[str] = set()
-    for line in (distribution.read_text("WHEEL") or "").splitlines():
+    for line in wheel.splitlines():
         if line.startswith("Tag:"):
             # "cp312-cp312-win_amd64"; a compressed tag set joins alternatives with dots.
             pythons.update(line.split(":", 1)[1].strip().split("-")[0].split("."))
-    return (distribution.version, pythons) if pythons else None
+    return pythons
 
 
 def _matches(version: tuple[int, int], pythons: set[str]) -> bool:
@@ -135,11 +148,15 @@ def way_out(venv: Path | None = None, windows: bool = WINDOWS) -> str:
 
     venv = PROJECT_VENV if venv is None else venv
     numpy_problem = tuple(sys.version_info[:2]) in SUPPORTED  # else the version is the problem
+    origin, folder = numpy_origin() if numpy_problem else ("own", None)
     return advise(
         project=read_venv(venv),
         running_here=_runs_in(venv),
-        outside=numpy_outside_environment() if numpy_problem else None,
+        problem="numpy" if numpy_problem else "version",
+        origin=origin,
+        folder=folder,
         base=independent_base(venv),
+        backup=backup_name(venv),
         pythonpath=os.environ.get("PYTHONPATH", ""),
         windows=windows,
     )
@@ -149,37 +166,56 @@ def advise(
     *,
     project: Venv,
     running_here: bool,
-    outside: Path | None,
-    base: Interpreter | None,
+    problem: str = "numpy",
+    origin: str = "own",
+    folder: Path | None = None,
+    base: Interpreter | None = None,
+    backup: str = ".venv-old",
     pythonpath: str = "",
     windows: bool = WINDOWS,
 ) -> str:
     """The advice for one situation, as text; it reads nothing, so each case is testable.
 
-    project: the project's environment, read from its files; running_here: whether it is
-    the one running; outside: the folder of the numpy record that was found, when that is
-    outside the running environment; base: an independent Python that can create a new
-    environment; pythonpath: the PYTHONPATH setting.
+    project: the project's environment, read from its files. running_here: whether it is
+    the environment running now. problem: "version" (an unsupported Python) or "numpy" (a
+    numpy record for another Python). origin, for "numpy": "own" when the record that loaded
+    is in this interpreter's own site-packages, "foreign" when it is elsewhere (``folder``),
+    "unknown" when that cannot be told. base: a Python, outside the environment, that can
+    create a new one. backup: an unused name to move the old environment to.
     """
 
     own = r".venv\Scripts\python.exe" if windows else ".venv/bin/python"
     check = f"`{own} -m scripts.check_environment`"
     start = f"`{own} -m streamlit run streamlit_app.py`"
     install = f"`{own} -m pip install -r requirements.txt`"
-    if outside is not None:
+    if problem == "numpy" and origin == "foreign":
         source = (
             "PYTHONPATH adds that folder"
-            if _on_pythonpath(outside, pythonpath)
+            if folder is not None and _on_pythonpath(folder, pythonpath)
             else "something adds that folder to Python's path: PYTHONPATH, a .pth file or the "
             "user site-packages"
         )
         return (
-            f"That numpy record is in `{outside}`, outside this environment, and {source}. "
-            "The environment itself needs no change: remove what adds that folder, or open a "
-            "new shell without it, and start the console again."
+            f"That numpy record is in `{folder}`, outside this environment's own site-packages, "
+            f"and {source}. The environment itself needs no change: remove what adds that "
+            "folder, or open a new shell without it, and start the console again."
         )
     if running_here:
-        return f"This is the project's `.venv`. {_replace(base, windows)}"
+        if problem == "numpy" and (origin == "unknown" or project.state != "damaged"):
+            # The running interpreter disagrees with healthy files, or cannot place the
+            # record: a setting around the environment is as likely as damage within it.
+            why = (
+                "where its numpy record lies cannot be told"
+                if origin == "unknown"
+                else "its own files show nothing wrong"
+            )
+            lead = "Only if that still reports this problem, replace it without losing it."
+            return (
+                f"This is the project's `.venv`, but {why}. First check it from a new shell "
+                f"without PYTHONPATH or other Python settings: from the project folder, {check}. "
+                + _replace(base, windows, backup, lead)
+            )
+        return f"This is the project's `.venv`. {_replace(base, windows, backup)}"
     if project.state == "missing":
         return f"There is no project `.venv` yet. {_create(base, windows)}"
     name = "" if project.version is None else f"Python {project.version[0]}.{project.version[1]}"
@@ -199,15 +235,16 @@ def advise(
         lead = "Only if that cannot run or reports a problem, replace it without losing it."
         return (
             f"The project's `.venv` {project.detail}, so it is kept as it is. From the project "
-            f"folder, check it with {check}. {_replace(base, windows, lead)}"
+            f"folder, check it with {check}. {_replace(base, windows, backup, lead)}"
         )
-    return f"The project's `.venv` {project.detail}. {_replace(base, windows)}"
+    return f"The project's `.venv` {project.detail}. {_replace(base, windows, backup)}"
 
 
-def _steps(base: Interpreter | None, windows: bool) -> list[str]:
-    """Create the environment, install the lock, check it and start the console."""
+def _steps(base: Interpreter | None, windows: bool, move: str | None = None) -> list[str]:
+    """Choose the Python first, then move the old environment (if any), create, check, start."""
 
     own = r".venv\Scripts\python.exe" if windows else ".venv/bin/python"
+    steps = []
     if base is not None:
         command = _command(base.path, windows)
         create = f"Create a new one with this {base.name}: `{command} -m venv .venv`."
@@ -217,12 +254,20 @@ def _steps(base: Interpreter | None, windows: bool) -> list[str]:
             if windows
             else "`command -v python3.12 python3.11` shows the ones on PATH"
         )
+        before = " Do this before moving anything." if move is not None else ""
+        steps.append(
+            f"Find a CPython 3.12 or 3.11 and note its full path ({find}; if there is none, "
+            f"install CPython 3.12).{before}"
+        )
         placeholder = r"& 'C:\path\to\python.exe'" if windows else "/path/to/python3.12"
-        create = (
-            f"Create a new one with a CPython 3.12 or 3.11, named by its full path ({find}; "
-            f"if there is none, install CPython 3.12 first): `{placeholder} -m venv .venv`."
+        create = f"Create a new one with it: `{placeholder} -m venv .venv`."
+    if move is not None:
+        steps.append(
+            f"Move the old environment aside under a name not yet used: `{move}`. If that "
+            "fails, stop here: nothing has changed."
         )
     return [
+        *steps,
         create,
         f"Install the lock with its own Python, `{own} -m pip install -r requirements.txt`, "
         f"and check it with `{own} -m scripts.check_environment`.",
@@ -239,17 +284,38 @@ def _create(base: Interpreter | None, windows: bool) -> str:
 
 
 def _replace(
-    base: Interpreter | None, windows: bool, lead: str = "Replace it without losing it."
+    base: Interpreter | None,
+    windows: bool,
+    backup: str,
+    lead: str = "Replace it without losing it.",
 ) -> str:
-    """Replace the environment, keeping the old one until the new one works."""
+    """Replace the environment, keeping the old one, under ``backup``, until the new works.
 
-    aside = "Rename-Item .venv .venv-old" if windows else "mv .venv .venv-old"
-    steps = [f"Move the old environment aside: `{aside}`.", *_steps(base, windows)]
+    Each move refuses to land on a name that is already taken: PowerShell's Rename-Item
+    fails, and on POSIX mv would otherwise move into an existing folder.
+    """
+
+    if windows:
+        move, back = f"Rename-Item .venv {backup}", f"Rename-Item {backup} .venv"
+    else:
+        move = f"test ! -e {backup} && mv .venv {backup}"
+        back = f"test ! -e .venv && mv {backup} .venv"
     return (
         f"{lead} Stop the console if it is running, then, from the project folder:\n\n"
-        f"{_numbered(steps)}\n\nDelete `.venv-old` once the console runs. "
-        "If the new environment does not work, delete it and rename `.venv-old` back to `.venv`."
+        f"{_numbered(_steps(base, windows, move))}\n\nDelete `{backup}` only once the check "
+        f"reports no problems and the console runs. To go back instead, delete the new "
+        f"`.venv`, then `{back}`."
     )
+
+
+def backup_name(venv: Path) -> str:
+    """The first name next to ``venv`` that nothing uses: .venv-old, .venv-old-2, ..."""
+
+    for number in count(1):
+        name = ".venv-old" if number == 1 else f".venv-old-{number}"
+        if not os.path.lexists(venv.parent / name):
+            return name
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def read_venv(venv: Path) -> Venv:
@@ -269,11 +335,13 @@ def read_venv(venv: Path) -> Venv:
         return Venv(
             "damaged", f"records a base Python in `{home}`, which is no longer there", version
         )
-    record = _numpy_in(venv, version)
-    if record is None:
+    try:
+        build = venv_numpy(venv, version)
+    except Unreadable as error:
+        return Venv("unreadable", str(error), version)
+    if build is None:
         return Venv("no numpy", version=version)
-    build = _build(record)
-    if build is not None and not _matches(version, build[1]):
+    if build[1] and not _matches(version, build[1]):
         return Venv(
             "damaged",
             f"records {name}, but its numpy {build[0]} was installed for {_built_for(build[1])}",
@@ -306,33 +374,74 @@ def _version(text: str) -> tuple[int, int] | None:
     return None
 
 
-def _numpy_in(venv: Path, version: tuple[int, int]) -> metadata.Distribution | None:
-    """numpy's record in the environment's own site-packages (Windows or POSIX layout)."""
+def venv_numpy(venv: Path, version: tuple[int, int]) -> tuple[str, set[str]] | None:
+    """numpy's version and wheel tags in the environment's own site-packages.
 
-    for site in (
+    The record is read directly, Windows or POSIX layout. None when there is none; an empty
+    tag set when it names no wheel tags (a conda or source build). Raises Unreadable when a
+    folder or the record cannot be read, or when there is more than one record.
+    """
+
+    for folder in (
         venv / "Lib" / "site-packages",
         venv / "lib" / f"python{version[0]}.{version[1]}" / "site-packages",
     ):
-        if site.is_dir():
-            found = next(iter(metadata.distributions(name="numpy", path=[str(site)])), None)
-            if found is not None:
-                return found
+        try:
+            names = os.listdir(folder)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise Unreadable("has a site-packages folder that cannot be read") from error
+        records = [
+            name
+            for name in names
+            if name.lower().startswith("numpy-") and name.lower().endswith(".dist-info")
+        ]
+        if not records:
+            continue
+        if len(records) > 1:
+            raise Unreadable("has more than one numpy record")
+        try:
+            wheel = (folder / records[0] / "WHEEL").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            wheel = ""
+        except (OSError, UnicodeDecodeError) as error:
+            raise Unreadable("has a numpy record that cannot be read") from error
+        return records[0][len("numpy-") : -len(".dist-info")], _tags(wheel)
     return None
 
 
-def numpy_outside_environment() -> Path | None:
-    """The folder of the numpy record that was found, when it lies outside this environment.
+def numpy_origin(own: set[Path] | None = None) -> tuple[str, Path | None]:
+    """Whether the numpy record that loaded is this interpreter's own.
 
-    PYTHONPATH, a ``.pth`` file or the user site-packages can put one there; then the
-    environment itself may be sound, and only the setting around it is wrong.
+    ("own", folder) when it is in one of this interpreter's site-packages folders,
+    ("foreign", folder) when it is anywhere else (PYTHONPATH, a .pth file or the user
+    site-packages put it there; the environment may be sound), ("unknown", None) when that
+    cannot be told. Lying beneath ``sys.prefix`` is not enough: another version's
+    site-packages folder can lie there too. ``own`` defaults to the real folders.
     """
 
     try:
         folder = Path(metadata.distribution("numpy").locate_file("")).resolve()
-        prefix = Path(sys.prefix).resolve()
+        own = own_site_packages() if own is None else own
     except (metadata.PackageNotFoundError, OSError, TypeError, ValueError):
-        return None
-    return None if _within(folder, prefix) else folder
+        return "unknown", None
+    return ("own" if folder in own else "foreign"), folder
+
+
+def own_site_packages() -> set[Path]:
+    """The site-packages folders that belong to the running interpreter's environment."""
+
+    paths = [sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]
+    if hasattr(site, "getsitepackages"):
+        paths.extend(site.getsitepackages())
+    folders = set()
+    for path in paths:
+        try:
+            folders.add(Path(path).resolve())
+        except (OSError, TypeError, ValueError):
+            continue
+    return folders
 
 
 def independent_base(
@@ -344,21 +453,26 @@ def independent_base(
     """The Python running now, if it is a local CPython 3.11 or 3.12 outside ``venv``.
 
     It is already running, so naming it trusts nothing new, and nothing else is looked for:
-    no PATH search, no launcher. A path inside the environment it would replace, a relative
-    or network path, or one that is not a file is not named. The arguments default to the
-    running interpreter (in a venv, the Python it was made from); the tests pass others.
+    no PATH search, no launcher. It is named by its own path, and not at all if that path
+    or the file it resolves to lies in the environment it would replace, is relative, is on
+    a network share or is not a file. The arguments default to the running interpreter (in
+    a venv, the Python it was made from); the tests pass others.
     """
 
     running = tuple((version_info or sys.version_info)[:2])
     if running not in SUPPORTED or (implementation or sys.implementation.name) != "cpython":
         return None
     path = Path(executable or getattr(sys, "_base_executable", None) or sys.executable)
+    if not path.is_absolute() or _network(path):
+        return None
     try:
-        if not path.is_absolute() or _network(path) or not path.is_file():
+        resolved = path.resolve()
+        if _network(resolved) or not resolved.is_file():
             return None
-        if _within(path.resolve(), venv.resolve()):
-            return None
+        venvs = {venv.absolute(), venv.resolve()}
     except OSError:
+        return None
+    if any(_within(candidate, folder) for candidate in (path, resolved) for folder in venvs):
         return None
     return Interpreter(str(path), running)
 
@@ -395,7 +509,7 @@ def _network(path: PurePath) -> bool:
     return path.drive.startswith("\\\\")
 
 
-def _within(path: Path, directory: Path) -> bool:
+def _within(path: PurePath, directory: PurePath) -> bool:
     return path == directory or directory in path.parents
 
 
