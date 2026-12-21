@@ -9,6 +9,11 @@ one or more locks, requirements.txt alone by default, and fails when:
   another Python (src/python_support.py). numpy's own error for that names the wrong
   cause;
 - two of the locks pin one package at different versions;
+- a package record's metadata cannot be used, with or without --exact: it is not valid
+  UTF-8, cannot be opened, or names no package, no version or an invalid one. The
+  problem names the record and what to do. importlib.metadata raises for the first, and
+  reads a file it cannot open as an empty record, like the record folder with no
+  metadata that an interrupted uninstall can leave, which is passed over;
 - a package locked for this platform is missing or installed at another version;
 - with --exact, anything is installed that none of the locks lists, apart from pip,
   setuptools and wheel (a lock that pins pip still has that version checked). CI runs it
@@ -27,18 +32,45 @@ Usage: python -m scripts.check_environment [--exact] [--requirement LOCK ...]
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+from collections.abc import Collection, Iterable
 from importlib import metadata
 from pathlib import Path
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
-from src.python_support import environment_problem
+from src.python_support import Unreadable, environment_problem, own_site_packages, record_fields
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BOOTSTRAP = {"pip", "setuptools", "wheel"}
+
+# What to do about a record whose metadata cannot be used. No reinstall is suggested: pip
+# fails on a METADATA file that is not UTF-8 (pip 26.3.1, `pip list` and
+# `--force-reinstall` alike), and a reinstall over a file held open stops halfway and
+# leaves pip's copy of the record behind.
+RELEASE = "Close any program that holds it open, or make it readable, then check again."
+REPLACE = "Replace this environment without losing it, as docs/dependencies.md describes."
+ELSEWHERE = (
+    "That folder is not this environment's own site-packages, so something adds it to "
+    "Python's path: PYTHONPATH, a .pth file or the user site-packages. Remove that, or "
+    "repair the record there, then check again."
+)
+UNPLACED = "Repair or remove that record, then check again."
+
+
+class Unusable(Exception):
+    """A package record whose metadata cannot be used; the message is the problem to report.
+
+    ``package`` is the package its metadata or folder names, if either does: a locked
+    package whose record is unusable is reported by that problem, not again as missing.
+    """
+
+    def __init__(self, problem: str, package: str | None = None) -> None:
+        super().__init__(problem)
+        self.package = package
 
 
 def read_lock(text: str) -> dict[str, Version]:
@@ -93,25 +125,154 @@ def combine(locks: list[tuple[str, dict[str, Version]]]) -> dict[str, Version]:
     return combined
 
 
-def installed_packages() -> dict[str, set[Version]]:
-    """Every installed version of each package; more than one means a damaged install."""
+def installed_packages(
+    distributions: Iterable[metadata.Distribution] | None = None,
+) -> tuple[dict[str, set[Version]], list[Unusable]]:
+    """Every installed version of each package, and each record whose metadata is unusable.
+
+    More than one version of a package means a damaged install. ``distributions``
+    defaults to every package record on Python's path.
+    """
 
     found: dict[str, set[Version]] = {}
-    for distribution in metadata.distributions():
-        name = distribution.metadata["Name"]
-        if name:  # an interrupted uninstall can leave a nameless directory behind
-            found.setdefault(canonicalize_name(name), set()).add(Version(distribution.version))
-    return found
+    unusable: list[Unusable] = []
+    own = own_site_packages()
+    for distribution in metadata.distributions() if distributions is None else distributions:
+        try:
+            record = read_record(distribution, own)
+        except Unusable as problem:
+            unusable.append(problem)
+            continue
+        if record is not None:
+            name, version = record
+            found.setdefault(name, set()).add(version)
+    return found, unusable
 
 
-def differences(locked: dict[str, Version], found: dict[str, set[Version]]) -> list[str]:
-    """Locked packages that are missing or installed at another version."""
+def read_record(distribution: metadata.Distribution, own: set[Path]) -> tuple[str, Version] | None:
+    """The package a record installs and its version; None for a record with no metadata.
+
+    An interrupted uninstall can leave a record folder with no metadata file behind; it is
+    passed over. Raises Unusable when the metadata is not valid UTF-8 or cannot be read,
+    when its file cannot be opened, or when it names no package, no version or an invalid
+    one. ``own`` is this environment's own site-packages: whether the record lies there
+    decides what to do about it.
+    """
+
+    # The record's folder: private in importlib.metadata, and read the same way by pip.
+    location = getattr(distribution, "_path", None)
+    location = location if isinstance(location, Path) else None
+    try:
+        name, version = record_fields(distribution, "Name", "Version")
+    except Unreadable as error:
+        blocked = not isinstance(error.__cause__, UnicodeDecodeError)
+        raise _unusable(location, own, f"its metadata {error}", blocked) from error
+    if name is None:
+        opened = None if location is None else _open_metadata(location)
+        if opened is None:
+            return None
+        file, error = opened
+        it = "it" if file == location else f"its {file.name}"
+        if error is not None:
+            reason = f"{type(error).__name__}: {error.strerror or error}"
+            raise _unusable(location, own, f"{it} cannot be opened ({reason})", blocked=True)
+        raise _unusable(location, own, f"{it} names no package")
+    package = canonicalize_name(name)
+    if version is None:
+        raise _unusable(location, own, "its metadata names no version", package=package)
+    try:
+        return package, Version(version)
+    except InvalidVersion:
+        problem = f"its metadata names version {version!r}, which is not a valid version"
+        raise _unusable(location, own, problem, package=package) from None
+
+
+def _open_metadata(location: Path) -> tuple[Path, OSError | None] | None:
+    """A record's metadata file and why it cannot be opened (None when it can).
+
+    The files are those importlib.metadata reads, in its order: METADATA, else PKG-INFO,
+    else the record itself when it is an .egg-info file. None when there is none.
+    """
+
+    if os.path.isdir(location):
+        files = [location / "METADATA", location / "PKG-INFO"]
+    else:
+        files = [location]
+    for file in files:
+        try:
+            with open(file, "rb"):
+                return file, None
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            return file, error
+    return None
+
+
+def _unusable(
+    location: Path | None,
+    own: set[Path],
+    problem: str,
+    blocked: bool = False,
+    package: str | None = None,
+) -> Unusable:
+    """The problem to report for a record, with what to do about it.
+
+    blocked: its file cannot be opened or read, rather than holding the wrong content.
+    package: the package its metadata names; otherwise its folder's name gives it.
+    """
+
+    package = package or _named_by(location)
+    folder = _folder(location)
+    if blocked:
+        action = RELEASE
+    elif folder is None:
+        action = UNPLACED
+    elif folder in own:
+        action = REPLACE
+    else:
+        action = ELSEWHERE
+    where = "" if location is None else f"`{location}`: "
+    return Unusable(f"{package or 'a package record'}: {where}{problem}. {action}", package)
+
+
+def _named_by(location: Path | None) -> str | None:
+    """The package a record's folder names, as pip reads it: numpy-1.26.4.dist-info, numpy."""
+
+    if location is None or location.suffix not in (".dist-info", ".egg-info"):
+        return None
+    name = location.stem.split("-", 1)[0]
+    return canonicalize_name(name) if name else None
+
+
+def _folder(location: Path | None) -> Path | None:
+    """The folder a record lies in, resolved, or None when that cannot be told."""
+
+    if location is None:
+        return None
+    try:
+        return location.parent.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def differences(
+    locked: dict[str, Version],
+    found: dict[str, set[Version]],
+    unusable: Collection[str | None] = (),
+) -> list[str]:
+    """Locked packages that are missing or installed at another version.
+
+    A package in ``unusable`` has a record whose metadata cannot be used: it is there, but
+    what it installed cannot be told, so that record's problem reports it, not "missing".
+    """
 
     problems = []
     for name, version in sorted(locked.items()):
         versions = found.get(name)
         if not versions:
-            problems.append(f"{name}: not installed; locked at {version}")
+            if name not in unusable:
+                problems.append(f"{name}: not installed; locked at {version}")
         elif versions != {version}:
             have = " and ".join(str(v) for v in sorted(versions))
             problems.append(f"{name}: {have} installed; locked at {version}")
@@ -160,8 +321,9 @@ def main(argv: list[str] | None = None) -> int:
     # First, because the PyArrow check below fails too, with numpy's misleading message.
     interpreter = environment_problem()
     problems = [interpreter] if interpreter else []
-    found = installed_packages()
-    problems += differences(locked, found)
+    found, unusable = installed_packages()
+    problems += [str(record) for record in unusable]
+    problems += differences(locked, found, {record.package for record in unusable})
     unlisted = sorted(found.keys() - locked.keys() - BOOTSTRAP)
     if args.exact:
         problems += [f"{name}: installed but not in {names}" for name in unlisted]
