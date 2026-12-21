@@ -61,11 +61,13 @@ class Unreadable(Exception):
     """Part of an environment's files cannot be read; what it says is not known."""
 
 
-def numpy_build() -> tuple[str, set[str]] | None:
+def numpy_build() -> tuple[str | None, set[str]] | None:
     """numpy's version and the Python tags of the wheel it was installed from.
 
-    None when numpy is not installed, or when its metadata records no wheel tags (a conda
-    or source install) or cannot be read: then there is nothing to compare.
+    None when numpy is not installed, or when its WHEEL file records no tags (a conda or
+    source install) or cannot be read: then there is nothing to compare. The version is
+    None when numpy's METADATA cannot be read or names none: whether numpy loads depends
+    on the tags alone, so they still decide, and only the message leaves the version out.
     """
 
     try:
@@ -74,7 +76,51 @@ def numpy_build() -> tuple[str, set[str]] | None:
     except (metadata.PackageNotFoundError, OSError, UnicodeDecodeError):
         return None
     pythons = _tags(wheel)
-    return (distribution.version, pythons) if pythons else None
+    if not pythons:
+        return None
+    try:
+        (version,) = record_fields(distribution, "Version")
+    except Unreadable:
+        version = None
+    return version, pythons
+
+
+def record_fields(distribution: metadata.Distribution, *names: str) -> tuple[str | None, ...]:
+    """These fields of a package record's metadata, each None where the record gives none.
+
+    Raises Unreadable as record_metadata() does.
+    """
+
+    return metadata_fields(record_metadata(distribution), *names)
+
+
+def record_metadata(distribution: metadata.Distribution) -> metadata.PackageMetadata | None:
+    """A package record's parsed metadata; None when its finder gives none at all.
+
+    Raises Unreadable when the metadata is not valid UTF-8 or cannot be read.
+    importlib.metadata reads a METADATA file it may not open, or an empty one, as if it were
+    missing: it falls back to PKG-INFO, and otherwise gives an empty record.
+    scripts/check_environment.py looks at the files to tell those cases apart.
+    """
+
+    try:
+        return distribution.metadata
+    except UnicodeDecodeError as error:
+        raise Unreadable(f"is not valid UTF-8 (byte {error.start}: {error.reason})") from error
+    except OSError as error:
+        reason = f"{type(error).__name__}: {error.strerror or error}"
+        raise Unreadable(f"cannot be read ({reason})") from error
+
+
+def metadata_fields(found: metadata.PackageMetadata | None, *names: str) -> tuple[str | None, ...]:
+    """These fields of parsed metadata, each None where it gives none or only blanks.
+
+    Each field is looked for before it is read, because reading an absent one is deprecated
+    in importlib.metadata.
+    """
+
+    values = [found[name] if found is not None and name in found else None for name in names]
+    return tuple(value if isinstance(value, str) and value.strip() else None for value in values)
 
 
 def _tags(wheel: str) -> set[str]:
@@ -128,8 +174,9 @@ def interpreter_problem(
     build = numpy_build()
     if build is None or _matches((major, minor), build[1]):
         return None
+    numpy = "numpy" if build[0] is None else f"numpy {build[0]}"
     return (
-        f"This environment runs {running}, but its numpy {build[0]} was installed for "
+        f"This environment runs {running}, but its {numpy} was installed for "
         f"{_built_for(build[1])}, so it cannot load."
     )
 
