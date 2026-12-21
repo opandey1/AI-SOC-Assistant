@@ -51,13 +51,15 @@ it runs, and checks that it stops with this message before it tries any of them.
 
 `python -m scripts.check_environment` also names each package record whose metadata it
 cannot use, with what to do, and fails with or without `--exact`: a `METADATA` file that is
-not UTF-8, cannot be opened, or names no package, no version or an invalid one. pip fails
-on a `METADATA` that is not UTF-8 as well (`pip list` and `--force-reinstall` alike), so
-the check says to replace the environment as above rather than reinstall. A file that
-another program holds open is to be released first, and a record outside the
-environment's own site-packages is to be taken off Python's path. If numpy's own
-`METADATA` cannot be read, the console still judges numpy by its wheel tags, and its
-message leaves the version out.
+not UTF-8, cannot be opened or is empty, or that names no package, no version or one that
+cannot be read, wherever the record lies (a ZIP archive on Python's path included). Python
+would read a `PKG-INFO` beside a `METADATA` it cannot open or that is empty, so the check
+reports that `METADATA` rather than trust the other file. pip fails on a `METADATA` that is
+not UTF-8 as well (`pip list` and `--force-reinstall` alike), so the check says to replace
+the environment as above rather than reinstall. A file that another program holds open is
+to be released first, and a record outside the environment's own site-packages is to be
+taken off Python's path. If numpy's own `METADATA` cannot be read, the console still judges
+numpy by its wheel tags, and its message leaves the version out.
 
 `requirements.txt` is a lock: it fixes every runtime package at one version, for local
 installs, CI and Docker alike. `python -m scripts.check_environment` tells you whether an
