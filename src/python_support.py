@@ -61,11 +61,13 @@ class Unreadable(Exception):
     """Part of an environment's files cannot be read; what it says is not known."""
 
 
-def numpy_build() -> tuple[str, set[str]] | None:
+def numpy_build() -> tuple[str | None, set[str]] | None:
     """numpy's version and the Python tags of the wheel it was installed from.
 
-    None when numpy is not installed, or when its metadata records no wheel tags (a conda
-    or source install) or cannot be read: then there is nothing to compare.
+    None when numpy is not installed, or when its WHEEL file records no tags (a conda or
+    source install) or cannot be read: then there is nothing to compare. The version is
+    None when numpy's METADATA cannot be read or names none: whether numpy loads depends
+    on the tags alone, so they still decide, and only the message leaves the version out.
     """
 
     try:
@@ -74,7 +76,35 @@ def numpy_build() -> tuple[str, set[str]] | None:
     except (metadata.PackageNotFoundError, OSError, UnicodeDecodeError):
         return None
     pythons = _tags(wheel)
-    return (distribution.version, pythons) if pythons else None
+    if not pythons:
+        return None
+    try:
+        (version,) = record_fields(distribution, "Version")
+    except Unreadable:
+        version = None
+    return version, pythons
+
+
+def record_fields(distribution: metadata.Distribution, *names: str) -> tuple[str | None, ...]:
+    """These fields of a package record's metadata, each None where the record gives none.
+
+    Raises Unreadable when the metadata is not valid UTF-8 or cannot be read. A metadata
+    file that may not be opened reads in importlib.metadata as an empty record, as a missing
+    one does, so its fields are None too; scripts/check_environment.py looks at the file to
+    tell them apart. Each field is looked for before it is read, because reading an absent
+    one is deprecated in importlib.metadata.
+    """
+
+    try:
+        found = distribution.metadata
+        # None from a record whose finder gives no metadata at all
+        values = [found[name] if found is not None and name in found else None for name in names]
+    except UnicodeDecodeError as error:
+        raise Unreadable(f"is not valid UTF-8 (byte {error.start}: {error.reason})") from error
+    except OSError as error:
+        reason = f"{type(error).__name__}: {error.strerror or error}"
+        raise Unreadable(f"cannot be read ({reason})") from error
+    return tuple(value if isinstance(value, str) and value.strip() else None for value in values)
 
 
 def _tags(wheel: str) -> set[str]:
@@ -128,8 +158,9 @@ def interpreter_problem(
     build = numpy_build()
     if build is None or _matches((major, minor), build[1]):
         return None
+    numpy = "numpy" if build[0] is None else f"numpy {build[0]}"
     return (
-        f"This environment runs {running}, but its numpy {build[0]} was installed for "
+        f"This environment runs {running}, but its {numpy} was installed for "
         f"{_built_for(build[1])}, so it cannot load."
     )
 

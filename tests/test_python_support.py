@@ -8,16 +8,20 @@ exactly that after `python -m venv .venv` re-pointed a Python 3.12 environment a
 from __future__ import annotations
 
 import ast
+import errno
 import json
 import os
 import shutil
 import subprocess
 import sys
+import warnings
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 
 from src import python_support
+from tests.file_access import unopenable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RUNNING = tuple(sys.version_info[:2])
@@ -70,7 +74,7 @@ def test_nothing_to_compare_is_not_a_problem(monkeypatch):
 
 
 class _Distribution:
-    version = "1.26.4"
+    metadata = {"Version": "1.26.4"}  # read as importlib.metadata's PackageMetadata is
 
     def __init__(self, wheel):
         self._wheel = wheel
@@ -241,6 +245,110 @@ def test_an_unreadable_wheel_file_here_is_nothing_to_compare(monkeypatch):
 
     monkeypatch.setattr(python_support.metadata, "distribution", lambda name: Garbled(None))
     assert python_support.numpy_build() is None
+
+
+# E16 (Codex's note on E15, 20 December, 14:19Z): numpy's version comes from its METADATA,
+# read after the WHEEL tags. A METADATA that is not UTF-8 made numpy_build() raise, so the
+# check stopped with an exception; one that cannot be opened, or names no version, gave
+# "numpy None". Whether numpy loads depends on the tags alone, so they still decide; the
+# message only leaves out a version it cannot read.
+NUMPY_METADATA = b"Metadata-Version: 2.1\nName: numpy\nVersion: 1.26.4\n"
+DAMAGED = {
+    "not valid UTF-8": NUMPY_METADATA + b"Summary: caf\xe9\n",
+    "no version": b"Metadata-Version: 2.1\nName: numpy\n",
+    "empty": b"",
+    "missing": None,
+    "unopenable": NUMPY_METADATA,  # opening it fails while the check runs
+}
+
+
+def _numpy_record(folder: Path, tag: str, text: bytes | None) -> Path:
+    """numpy's record as pip leaves it: WHEEL tagged for one Python, and METADATA if given."""
+
+    record = folder / "numpy-1.26.4.dist-info"
+    record.mkdir(parents=True)
+    (record / "WHEEL").write_text(
+        f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}-{tag}-win_amd64\n",
+        encoding="utf-8",
+    )
+    if text is not None:
+        (record / "METADATA").write_bytes(text)
+    return record
+
+
+@pytest.mark.parametrize("built_for", [RUNNING, OTHER], ids=["matching tags", "mismatched tags"])
+@pytest.mark.parametrize("damage", [None, *DAMAGED], ids=["readable", *DAMAGED])
+def test_numpy_metadata_that_cannot_be_read_leaves_the_tags_to_decide(
+    monkeypatch, tmp_path, built_for, damage
+):
+    tag = f"cp{built_for[0]}{built_for[1]}"
+    record = _numpy_record(tmp_path, tag, NUMPY_METADATA if damage is None else DAMAGED[damage])
+    distribution = python_support.metadata.Distribution.at(record)
+    monkeypatch.setattr(python_support.metadata, "distribution", lambda name: distribution)
+    monkeypatch.setattr(python_support, "way_out", lambda: "What to do.")
+    with unopenable(record / "METADATA") if damage == "unopenable" else nullcontext():
+        build = python_support.numpy_build()
+        problem = python_support.environment_problem((*RUNNING, 0), "cpython")
+    version = "1.26.4" if damage is None else None
+    assert build == (version, {tag})
+    if built_for == RUNNING:
+        assert problem is None  # it loads here, whatever its METADATA says
+    else:
+        numpy = "numpy" if version is None else f"numpy {version}"
+        assert problem == (
+            f"This environment runs Python {RUNNING[0]}.{RUNNING[1]}, but its {numpy} was "
+            f"installed for Python {OTHER[0]}.{OTHER[1]}, so it cannot load. What to do."
+        )
+
+
+def test_record_fields_reads_only_what_a_record_gives(tmp_path):
+    record = tmp_path / "anything-1.0.dist-info"
+    record.mkdir()
+    (record / "METADATA").write_bytes(b"Metadata-Version: 2.1\nName: anything\nVersion: \n")
+    distribution = python_support.metadata.Distribution.at(record)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # importlib.metadata deprecates reading an absent field
+        fields = python_support.record_fields(distribution, "Name", "Version", "Summary")
+    assert fields == ("anything", None, None)
+
+
+class _Record(python_support.metadata.Distribution):
+    """A record from a finder that builds its metadata itself, as importlib.metadata allows."""
+
+    def __init__(self, found):
+        self._found = found
+
+    def read_text(self, filename):
+        return None
+
+    def locate_file(self, path):
+        return Path(path)
+
+    @property
+    def metadata(self):
+        if isinstance(self._found, Exception):
+            raise self._found
+        return self._found
+
+
+@pytest.mark.parametrize(
+    "found, reason",
+    [
+        (
+            UnicodeDecodeError("utf-8", b"Name: caf\xe9", 9, 10, "invalid continuation byte"),
+            "is not valid UTF-8 (byte 9: invalid continuation byte)",
+        ),
+        (OSError(errno.EIO, "Input/output error"), "cannot be read (OSError: Input/output error)"),
+    ],
+)
+def test_metadata_that_cannot_be_read_is_unreadable(found, reason):
+    with pytest.raises(python_support.Unreadable) as raised:
+        python_support.record_fields(_Record(found), "Name")
+    assert str(raised.value) == reason
+
+
+def test_a_record_with_no_metadata_at_all_gives_no_fields():
+    assert python_support.record_fields(_Record(None), "Name", "Version") == (None, None)
 
 
 def test_an_environment_whose_base_python_is_gone_is_damaged(tmp_path):
@@ -808,12 +916,10 @@ print(
 """
 
 
-def _fresh_console(script: Path, tmp_path: Path) -> dict:
+def _fresh_console(script: Path, tmp_path: Path, text: bytes = NUMPY_METADATA) -> dict:
     record = tmp_path / "site" / "numpy-1.26.4.dist-info"
     record.mkdir(parents=True)
-    (record / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: numpy\nVersion: 1.26.4\n", encoding="utf-8"
-    )
+    (record / "METADATA").write_bytes(text)
     tag = f"cp{OTHER[0]}{OTHER[1]}"
     (record / "WHEEL").write_text(
         f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}-{tag}-win_amd64\n",
@@ -847,6 +953,18 @@ def test_a_mismatched_console_stops_before_numpy_or_pandas_load(tmp_path):
         "environment itself needs no change: remove what adds that folder, or open a new "
         "shell without it, and start the console again."
     ]
+
+
+def test_a_console_whose_numpy_metadata_cannot_be_read_still_stops_before_numpy_loads(tmp_path):
+    # E16: the same stop without the version, where an exception stopped the console before.
+    result = _fresh_console(PROJECT_ROOT / "streamlit_app.py", tmp_path, DAMAGED["not valid UTF-8"])
+    assert result["preloaded"] == [] and result["refused"] == [] and result["started"] == []
+    assert result["stopped"] and result["exceptions"] == [] and result["drawn"] == 0
+    [error] = result["errors"]
+    assert error.startswith(
+        f"This environment runs Python {RUNNING[0]}.{RUNNING[1]}, but its numpy was installed "
+        f"for Python {OTHER[0]}.{OTHER[1]}, so it cannot load. That numpy record is in `"
+    )
 
 
 def test_the_fresh_console_sees_what_the_app_catches(tmp_path):
