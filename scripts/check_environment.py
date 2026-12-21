@@ -10,10 +10,11 @@ one or more locks, requirements.txt alone by default, and fails when:
   cause;
 - two of the locks pin one package at different versions;
 - a package record's metadata cannot be used, with or without --exact: it is not valid
-  UTF-8, cannot be opened, or names no package, no version or an invalid one. The
-  problem names the record and what to do. importlib.metadata raises for the first, and
-  reads a file it cannot open as an empty record, like the record folder with no
-  metadata that an interrupted uninstall can leave, which is passed over;
+  UTF-8, the file read first cannot be opened or is empty, or it names no package, no
+  version or one that cannot be read. The problem names the record and what to do.
+  importlib.metadata raises for the first, and reads past a METADATA it cannot open or
+  that is empty, to PKG-INFO or to nothing, as for the record folder with no metadata
+  that an interrupted uninstall can leave, which is passed over;
 - a package locked for this platform is missing or installed at another version;
 - with --exact, anything is installed that none of the locks lists, apart from pip,
   setuptools and wheel (a lock that pins pip still has that version checked). CI runs it
@@ -34,6 +35,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import zipfile
 from collections.abc import Collection, Iterable
 from importlib import metadata
 from pathlib import Path
@@ -42,7 +44,13 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from src.python_support import Unreadable, environment_problem, own_site_packages, record_fields
+from src.python_support import (
+    Unreadable,
+    environment_problem,
+    metadata_fields,
+    own_site_packages,
+    record_metadata,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BOOTSTRAP = {"pip", "setuptools", "wheel"}
@@ -152,65 +160,106 @@ def installed_packages(
 def read_record(distribution: metadata.Distribution, own: set[Path]) -> tuple[str, Version] | None:
     """The package a record installs and its version; None for a record with no metadata.
 
-    An interrupted uninstall can leave a record folder with no metadata file behind; it is
-    passed over. Raises Unusable when the metadata is not valid UTF-8 or cannot be read,
-    when its file cannot be opened, or when it names no package, no version or an invalid
-    one. ``own`` is this environment's own site-packages: whether the record lies there
-    decides what to do about it.
+    A record folder with no metadata file is what an interrupted uninstall can leave
+    behind, and a record from another kind of finder may give no metadata at all: both are
+    passed over. Raises Unusable when the metadata file read first cannot be opened or is
+    empty, when the metadata is not valid UTF-8 or cannot be read, or when it names no
+    package, no version or one that cannot be read. ``own`` is this environment's own
+    site-packages: whether the record lies there decides what to do about it.
     """
 
-    # The record's folder: private in importlib.metadata, and read the same way by pip.
-    location = getattr(distribution, "_path", None)
-    location = location if isinstance(location, Path) else None
-    try:
-        name, version = record_fields(distribution, "Name", "Version")
-    except Unreadable as error:
-        blocked = not isinstance(error.__cause__, UnicodeDecodeError)
-        raise _unusable(location, own, f"its metadata {error}", blocked) from error
-    if name is None:
-        opened = None if location is None else _open_metadata(location)
-        if opened is None:
+    location = _location(distribution)
+    file = None
+    if location is not None:
+        first = _first_metadata(location)
+        if first is None:
             return None
-        file, error = opened
-        it = "it" if file == location else f"its {file.name}"
+        file, error, empty = first
         if error is not None:
             reason = f"{type(error).__name__}: {error.strerror or error}"
-            raise _unusable(location, own, f"{it} cannot be opened ({reason})", blocked=True)
-        raise _unusable(location, own, f"{it} names no package")
+            problem = f"{_its(file, location)} cannot be opened ({reason})"
+            raise _unusable(location, own, problem, blocked=True)
+        if empty:
+            raise _unusable(location, own, f"{_its(file, location)} is empty")
+    what = "its metadata" if file is None else _its(file, location)
+    try:
+        found = record_metadata(distribution)
+    except Unreadable as error:
+        blocked = not isinstance(error.__cause__, UnicodeDecodeError)
+        raise _unusable(location, own, f"{what} {error}", blocked) from error
+    name, version = metadata_fields(found, "Name", "Version")
+    if name is None:
+        if file is None and not found:
+            return None  # a finder's record that gives no metadata at all
+        raise _unusable(location, own, f"{what} names no package")
     package = canonicalize_name(name)
     if version is None:
-        raise _unusable(location, own, "its metadata names no version", package=package)
+        raise _unusable(location, own, f"{what} names no version", package=package)
     try:
         return package, Version(version)
     except InvalidVersion:
-        problem = f"its metadata names version {version!r}, which is not a valid version"
-        raise _unusable(location, own, problem, package=package) from None
+        why = "which is not a valid version"
+    except ValueError:  # a valid form, with a number too long for this Python to convert
+        why = "which cannot be read as a version"
+    problem = f"{what} names version {_shown(version)}, {why}"
+    raise _unusable(location, own, problem, package=package)
 
 
-def _open_metadata(location: Path) -> tuple[Path, OSError | None] | None:
-    """A record's metadata file and why it cannot be opened (None when it can).
+def _location(distribution: metadata.Distribution) -> Path | zipfile.Path | None:
+    """Where importlib.metadata found a record: a folder or file, or one in a ZIP archive.
 
-    The files are those importlib.metadata reads, in its order: METADATA, else PKG-INFO,
-    else the record itself when it is an .egg-info file. None when there is none.
+    importlib.metadata keeps it private, and pip reads it the same way. A record from
+    another kind of finder may have none.
     """
 
-    if os.path.isdir(location):
-        files = [location / "METADATA", location / "PKG-INFO"]
-    else:
-        files = [location]
+    location = getattr(distribution, "_path", None)
+    return location if isinstance(location, (Path, zipfile.Path)) else None
+
+
+def _first_metadata(
+    location: Path | zipfile.Path,
+) -> tuple[Path | zipfile.Path, OSError | None, bool] | None:
+    """The metadata file read first, why it cannot be opened (None when it can) and whether
+    it is empty; None when the record has no metadata file.
+
+    importlib.metadata reads METADATA, then PKG-INFO, then the record itself when that is a
+    file (an .egg-info file), and passes over a file it cannot open or that is empty: the
+    next file's fields would then stand for the record (Codex's review, 21 December,
+    12:50Z). Here only a missing file gives way to the next.
+    """
+
+    try:
+        folder = location.is_dir()
+    except OSError:
+        folder = False
+    files = [location.joinpath("METADATA"), location.joinpath("PKG-INFO")] if folder else [location]
     for file in files:
         try:
-            with open(file, "rb"):
-                return file, None
+            with file.open("rb") as handle:
+                return file, None, not handle.read(1)
         except FileNotFoundError:
             continue
         except OSError as error:
-            return file, error
+            return file, error, False
     return None
 
 
+def _its(file: Path | zipfile.Path, location: Path | zipfile.Path) -> str:
+    """How a problem names a record's metadata file: "it" when that is the record itself."""
+
+    return "it" if file is location else f"its {file.name}"
+
+
+def _shown(text: str, limit: int = 40) -> str:
+    """text in quotes, cut to its first ``limit`` characters when it is longer."""
+
+    if len(text) <= limit:
+        return repr(text)
+    return f"{text[:limit]!r}... ({len(text):,} characters)"
+
+
 def _unusable(
-    location: Path | None,
+    location: Path | zipfile.Path | None,
     own: set[Path],
     problem: str,
     blocked: bool = False,
@@ -232,23 +281,29 @@ def _unusable(
         action = REPLACE
     else:
         action = ELSEWHERE
+    label = "a package record" if package is None else package
+    label = label if len(label) <= 80 else f"{label[:80]}..."
     where = "" if location is None else f"`{location}`: "
-    return Unusable(f"{package or 'a package record'}: {where}{problem}. {action}", package)
+    return Unusable(f"{label}: {where}{problem}. {action}", package)
 
 
-def _named_by(location: Path | None) -> str | None:
+def _named_by(location: Path | zipfile.Path | None) -> str | None:
     """The package a record's folder names, as pip reads it: numpy-1.26.4.dist-info, numpy."""
 
-    if location is None or location.suffix not in (".dist-info", ".egg-info"):
+    if location is None:
         return None
-    name = location.stem.split("-", 1)[0]
+    stem, suffix = os.path.splitext(location.name)
+    if suffix not in (".dist-info", ".egg-info"):
+        return None
+    name = stem.split("-", 1)[0]
     return canonicalize_name(name) if name else None
 
 
-def _folder(location: Path | None) -> Path | None:
-    """The folder a record lies in, resolved, or None when that cannot be told."""
+def _folder(location: Path | zipfile.Path | None) -> Path | None:
+    """The folder a record on disk lies in, resolved; None when that cannot be told, as for
+    a record in a ZIP archive."""
 
-    if location is None:
+    if not isinstance(location, Path):
         return None
     try:
         return location.parent.resolve()

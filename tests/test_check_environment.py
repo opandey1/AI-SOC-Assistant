@@ -6,6 +6,8 @@ environment they run in; CI runs the real comparison as its own step."""
 from __future__ import annotations
 
 import sys
+import zipfile
+from contextlib import nullcontext
 from importlib import metadata
 
 import pytest
@@ -200,13 +202,15 @@ INSTALLED_PACKAGES = check.installed_packages  # before any test replaces it
 
 
 def _site(tmp_path, records):
-    """A site-packages folder holding `records`: folder name to METADATA, None for none."""
+    """A site-packages folder holding `records`: folder name to its METADATA, None for no
+    file, or file names to contents."""
 
     site = tmp_path / "site"
-    for folder, text in records.items():
+    for folder, files in records.items():
         (site / folder).mkdir(parents=True)
-        if text is not None:
-            (site / folder / "METADATA").write_bytes(text)
+        files = files if isinstance(files, dict) else {} if files is None else {"METADATA": files}
+        for name, text in files.items():
+            (site / folder / name).write_bytes(text)
     return site
 
 
@@ -240,15 +244,15 @@ def test_each_readable_record_is_found_and_a_folder_without_metadata_is_skipped(
     [
         (
             NOT_UTF8,
-            f"its metadata is not valid UTF-8 (byte {NOT_UTF8_AT}: invalid continuation byte)",
+            f"its METADATA is not valid UTF-8 (byte {NOT_UTF8_AT}: invalid continuation byte)",
         ),
-        (_metadata(version=None), "its metadata names no version"),
+        (_metadata(version=None), "its METADATA names no version"),
         (
             _metadata(version="one"),
-            "its metadata names version 'one', which is not a valid version",
+            "its METADATA names version 'one', which is not a valid version",
         ),
         (_metadata(name=None), "its METADATA names no package"),
-        (b"", "its METADATA names no package"),
+        (b"", "its METADATA is empty"),
     ],
     ids=["not valid UTF-8", "no version", "an invalid version", "no name", "empty"],
 )
@@ -282,7 +286,7 @@ def test_a_damaged_record_outside_this_environment_is_traced_to_the_path(monkeyp
     site = _site(tmp_path, {"requests-2.32.5.dist-info": NOT_UTF8})
     record = site / "requests-2.32.5.dist-info"
     assert _installed(monkeypatch, site, own=False)[1] == [
-        f"requests: `{record}`: its metadata is not valid UTF-8 (byte {NOT_UTF8_AT}: invalid "
+        f"requests: `{record}`: its METADATA is not valid UTF-8 (byte {NOT_UTF8_AT}: invalid "
         f"continuation byte). {check.ELSEWHERE}"
     ]
 
@@ -294,7 +298,7 @@ def test_an_egg_info_file_is_named_as_the_record_itself(monkeypatch, tmp_path):
     record = site / "legacy-1.0-py3.12.egg-info"
     record.write_bytes(NOT_UTF8)
     assert _installed(monkeypatch, site)[1] == [
-        f"legacy: `{record}`: its metadata is not valid UTF-8 (byte {NOT_UTF8_AT}: invalid "
+        f"legacy: `{record}`: it is not valid UTF-8 (byte {NOT_UTF8_AT}: invalid "
         f"continuation byte). {check.REPLACE}"
     ]
     record.write_bytes(_metadata("legacy", "1.0"))
@@ -321,7 +325,7 @@ def test_a_record_with_no_folder_is_reported_without_one(monkeypatch):
     monkeypatch.setattr(check, "own_site_packages", set)
     records = [_Elsewhere(NOT_UTF8), _Elsewhere(b""), _Elsewhere(_metadata("listed", "1.0"))]
     found, unusable = check.installed_packages(records)
-    # Without a folder, the nameless one cannot be told from a leftover: it is passed over.
+    # With no metadata and no folder, it cannot be told from a leftover: it is passed over.
     assert found == {"listed": {Version("1.0")}}
     assert [str(record) for record in unusable] == [
         f"a package record: its metadata is not valid UTF-8 (byte {NOT_UTF8_AT}: invalid "
@@ -329,8 +333,50 @@ def test_a_record_with_no_folder_is_reported_without_one(monkeypatch):
     ]
 
 
-def _check_site(monkeypatch, tmp_path, records, *flags):
-    """The whole check, with numpy and requests locked, over real records in one folder."""
+def test_a_record_naming_no_package_is_reported_wherever_it_lies(monkeypatch, tmp_path):
+    # Codex's review (21 December, 12:50Z): a record that gives a Version but no Name, in a
+    # ZIP archive on Python's path or from another finder, passed the exact check.
+    archive = tmp_path / "records.zip"
+    with zipfile.ZipFile(archive, "w") as handle:
+        handle.writestr("example-2.0.dist-info/METADATA", _metadata(name=None, version="2.0"))
+        handle.writestr("listed-1.0.dist-info/METADATA", _metadata("listed", "1.0"))
+    monkeypatch.setattr(check, "own_site_packages", set)
+    found, unusable = check.installed_packages(metadata.distributions(path=[str(archive)]))
+    assert found == {"listed": {Version("1.0")}}
+    record = zipfile.Path(str(archive), "example-2.0.dist-info/")
+    assert [str(problem) for problem in unusable] == [
+        f"example: `{record}`: its METADATA names no package. {check.UNPLACED}"
+    ]
+    records = [_Elsewhere(_metadata(name=None, version="2.0")), _Elsewhere(b"")]
+    found, unusable = check.installed_packages(records)
+    assert (found, [str(problem) for problem in unusable]) == (
+        {},
+        [f"a package record: its metadata names no package. {check.UNPLACED}"],
+    )
+
+
+def test_a_version_too_long_to_read_is_one_short_problem(monkeypatch, tmp_path):
+    # Codex's review (12:50Z): past this interpreter's limit on digits, packaging raises a
+    # ValueError that is not InvalidVersion, and the check stopped with a traceback.
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this Python converts numbers of any length")
+    digits = "1" * (limit + 300)
+    site = _site(tmp_path, {**NUMPY, "requests-2.32.5.dist-info": _metadata(version=digits)})
+    found, [problem] = _installed(monkeypatch, site)
+    assert found == {"numpy": {Version("1.26.4")}}
+    assert problem == (
+        f"requests: `{site / 'requests-2.32.5.dist-info'}`: its METADATA names version "
+        f"'{digits[:40]}'... ({len(digits):,} characters), which cannot be read as a version. "
+        f"{check.REPLACE}"
+    )
+
+
+def _check_site(monkeypatch, tmp_path, records, *flags, held=None):
+    """The whole check, with numpy and requests locked, over real records in one folder.
+
+    held: a file in that folder that cannot be opened while the check runs.
+    """
 
     site = _site(tmp_path, records)
     monkeypatch.setattr(check, "own_site_packages", lambda: {site.resolve()})
@@ -343,7 +389,40 @@ def _check_site(monkeypatch, tmp_path, records, *flags):
     monkeypatch.setattr(check, "environment_problem", lambda: None)
     lock = tmp_path / "requirements.txt"
     lock.write_text("numpy==1.26.4\nrequests==2.32.5\n", encoding="utf-8")
-    return check.main(["--requirement", str(lock), *flags])
+    with unopenable(site / held) if held else nullcontext():
+        return check.main(["--requirement", str(lock), *flags])
+
+
+@pytest.mark.parametrize("flags", [[], ["--exact"]], ids=["normal", "exact"])
+@pytest.mark.parametrize("metadata_file", ["held open", "empty", "readable", "missing"])
+def test_pkg_info_stands_in_only_where_a_record_has_no_metadata_file(
+    monkeypatch, tmp_path, capsys, flags, metadata_file
+):
+    # Codex's review (12:50Z): importlib.metadata reads PKG-INFO in place of a METADATA it
+    # cannot open or that is empty, so the lock matched a version the record does not hold.
+    files = {"METADATA": _metadata(version="0.1"), "PKG-INFO": _metadata(version="2.32.5")}
+    if metadata_file == "empty":
+        files["METADATA"] = b""
+    elif metadata_file == "missing":
+        del files["METADATA"]
+    records = {**NUMPY, "requests-2.32.5.dist-info": files}
+    held = "requests-2.32.5.dist-info/METADATA" if metadata_file == "held open" else None
+    result = _check_site(monkeypatch, tmp_path, records, *flags, held=held)
+    out = capsys.readouterr().out
+    record = tmp_path / "site" / "requests-2.32.5.dist-info"
+    expected = {
+        "held open": f"requests: `{record}`: its METADATA cannot be opened (PermissionError: ",
+        "empty": f"requests: `{record}`: its METADATA is empty. {check.REPLACE}",
+        "readable": "requests: 0.1 installed; locked at 2.32.5",  # METADATA's own version
+        "missing": None,  # PKG-INFO is all the record has, as importlib.metadata reads it
+    }[metadata_file]
+    if expected is None:
+        assert result == 0 and "2 packages locked for this platform; 0 problems." in out
+    else:
+        assert result == 1 and expected in out
+        assert "2 packages locked for this platform; 1 problems." in out
+    if metadata_file == "held open":
+        assert f"). {check.RELEASE}" in out
 
 
 @pytest.mark.parametrize("flags", [[], ["--exact"]], ids=["normal", "exact"])
@@ -360,7 +439,7 @@ def test_an_unusable_record_fails_either_check_once_and_without_a_traceback(
     assert _check_site(monkeypatch, tmp_path / "again", {**records, folder: NOT_UTF8}, *flags) == 1
     out = capsys.readouterr().out
     record = tmp_path / "again" / "site" / folder
-    assert f"{damaged}: `{record}`: its metadata is not valid UTF-8" in out
+    assert f"{damaged}: `{record}`: its METADATA is not valid UTF-8" in out
     assert f"{damaged}: not installed" not in out  # it is there; what it installed is unknown
     assert "installed but not in" not in out
     assert "2 packages locked for this platform; 1 problems." in out

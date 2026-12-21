@@ -88,22 +88,38 @@ def numpy_build() -> tuple[str | None, set[str]] | None:
 def record_fields(distribution: metadata.Distribution, *names: str) -> tuple[str | None, ...]:
     """These fields of a package record's metadata, each None where the record gives none.
 
-    Raises Unreadable when the metadata is not valid UTF-8 or cannot be read. A metadata
-    file that may not be opened reads in importlib.metadata as an empty record, as a missing
-    one does, so its fields are None too; scripts/check_environment.py looks at the file to
-    tell them apart. Each field is looked for before it is read, because reading an absent
-    one is deprecated in importlib.metadata.
+    Raises Unreadable as record_metadata() does.
+    """
+
+    return metadata_fields(record_metadata(distribution), *names)
+
+
+def record_metadata(distribution: metadata.Distribution) -> metadata.PackageMetadata | None:
+    """A package record's parsed metadata; None when its finder gives none at all.
+
+    Raises Unreadable when the metadata is not valid UTF-8 or cannot be read.
+    importlib.metadata reads a METADATA file it may not open, or an empty one, as if it were
+    missing: it falls back to PKG-INFO, and otherwise gives an empty record.
+    scripts/check_environment.py looks at the files to tell those cases apart.
     """
 
     try:
-        found = distribution.metadata
-        # None from a record whose finder gives no metadata at all
-        values = [found[name] if found is not None and name in found else None for name in names]
+        return distribution.metadata
     except UnicodeDecodeError as error:
         raise Unreadable(f"is not valid UTF-8 (byte {error.start}: {error.reason})") from error
     except OSError as error:
         reason = f"{type(error).__name__}: {error.strerror or error}"
         raise Unreadable(f"cannot be read ({reason})") from error
+
+
+def metadata_fields(found: metadata.PackageMetadata | None, *names: str) -> tuple[str | None, ...]:
+    """These fields of parsed metadata, each None where it gives none or only blanks.
+
+    Each field is looked for before it is read, because reading an absent one is deprecated
+    in importlib.metadata.
+    """
+
+    values = [found[name] if found is not None and name in found else None for name in names]
     return tuple(value if isinstance(value, str) and value.strip() else None for value in values)
 
 
