@@ -11,7 +11,8 @@ The run fails when:
   incomplete or contradicts its exit status;
 - the report leaves out a package that the requirement file locks for this platform.
 
-Accepted entries that pip-audit no longer reports are listed so they can be removed.
+An accepted entry whose package is in the lock but is no longer reported is listed so that
+it can be removed.
 
 Usage: python -m scripts.audit_dependencies [--requirement requirements.txt]
 """
@@ -135,15 +136,20 @@ def unaccepted(report: dict[str, Any], accepted: set[tuple[str, str]]) -> list[s
 
 
 def stale(report: dict[str, Any], accepted: set[tuple[str, str]]) -> list[str]:
-    """Accepted entries that the report no longer contains (report as for unaccepted)."""
+    """Accepted entries whose package was audited without that advisory (report as for
+    unaccepted). Each lock is audited alone against the one list, so an entry for a package
+    that this lock does not have is not stale."""
 
+    audited = {dependency["name"].lower() for dependency in report["dependencies"]}
     reported = {
         (dependency["name"].lower(), name)
         for dependency in report["dependencies"]
         for vulnerability in dependency["vulns"]
         for name in (vulnerability["id"], *vulnerability.get("aliases", []))
     }
-    return sorted(f"{package} {name}" for package, name in accepted - reported)
+    return sorted(
+        f"{package} {name}" for package, name in accepted - reported if package in audited
+    )
 
 
 def run_pip_audit(requirement: Path) -> dict[str, Any]:
