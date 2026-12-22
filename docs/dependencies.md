@@ -58,8 +58,10 @@ reports that `METADATA` rather than trust the other file. pip fails on a `METADA
 not UTF-8 as well (`pip list` and `--force-reinstall` alike), so the check says to replace
 the environment as above rather than reinstall. A file that another program holds open is
 to be released first, and a record outside the environment's own site-packages is to be
-taken off Python's path. If numpy's own `METADATA` cannot be read, the console still judges
-numpy by its wheel tags, and its message leaves the version out.
+taken off Python's path. When numpy's record has wheel tags, the console compares them
+with the running Python; a match does not establish that numpy will load. Its message gives
+the version Python's metadata reader supplies, which can come from that `PKG-INFO`, and
+leaves it out when there is none or numpy's `METADATA` is not UTF-8.
 
 `requirements.txt` is a lock: it fixes every runtime package at one version, for local
 installs, CI and Docker alike. `python -m scripts.check_environment` tells you whether an
@@ -81,8 +83,21 @@ that is incomplete or contradicts its exit status. A list with entries needs a
 review-by date, and the build fails on every run after it, so acceptances cannot
 quietly become permanent. CI runs it on the runtime lock and on the locks of the test
 and browser tools (`--requirement requirements-dev.txt`, `requirements-browser.txt`).
-The list is empty: on 12 December 2026 none of the three locks reports an advisory.
+On 22 December 2026 the runtime lock reports one advisory, accepted until 15 January 2027;
+the other two locks report none.
 
+- **Pillow 13.0.0: one advisory accepted.**
+  [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+  (CVE-2026-137940, medium) was published on 22 December 2026: dividing the smallest
+  32-bit integer by -1 with Pillow's ImageMath, or taking that remainder, crashes the
+  process. Every release up to 13.0.0 is affected and none has the fix, which was
+  [merged upstream](https://github.com/python-pillow/Pillow/pull/10641) on 27 November;
+  the next scheduled release is on 2 January 2027. Nothing in this repository or in the
+  packages the locks install uses ImageMath, and the console takes no images, so the
+  owner accepted it until 15 January 2027. When a release has the fix, pin it in
+  `requirements.in`, regenerate the locks and remove the entry. The image scan does not
+  read this list: it fails once Grype's data names a fixed release, which will prompt
+  that upgrade.
 - **LangChain/LangGraph: cleared.** The 18 advisories reported for the 0.2/0.3 pins
   (across `langchain-core`, `langgraph`, `langgraph-checkpoint`, `langgraph-sdk`,
   `langsmith`, `langchain-openai` and `langchain-anthropic`) are gone after moving to
@@ -96,7 +111,7 @@ The list is empty: on 12 December 2026 none of the three locks reports an adviso
   ran, had advisories (PYSEC-2026-2120, PYSEC-2026-2121, GHSA-cg8m-r9f2-5wm2;
   PYSEC-2026-1845). black 26.12.0 and pytest 9.2.0 fix them; black's 2026 style
   reformatted four files. The tools are now locked and audited like the runtime.
-- **Pillow: cleared.** The 42 advisories in Pillow 12.3.0 are fixed only in Pillow
+- **Pillow 12.3.0: cleared.** Its 42 advisories are fixed only in Pillow
   13.0.0, which needs Python 3.11 or later, as does Streamlit 1.67, the first release
   that allows it (`pillow<14`). Python 3.10 reached end of life on 1 October 2026, so
   the owner dropped it on 6 December and Streamlit moved from 1.62.0 to 1.68.0.

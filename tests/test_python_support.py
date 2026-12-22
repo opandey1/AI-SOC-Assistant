@@ -250,8 +250,8 @@ def test_an_unreadable_wheel_file_here_is_nothing_to_compare(monkeypatch):
 # E16 (Codex's note on E15, 20 December, 14:19Z): numpy's version comes from its METADATA,
 # read after the WHEEL tags. A METADATA that is not UTF-8 made numpy_build() raise, so the
 # check stopped with an exception; one that cannot be opened, or names no version, gave
-# "numpy None". Whether numpy loads depends on the tags alone, so they still decide; the
-# message only leaves out a version it cannot read.
+# "numpy None". Only the tags are compared with the running Python, so they still decide
+# whether the console stops; the message only leaves out a version it cannot read.
 NUMPY_METADATA = b"Metadata-Version: 2.1\nName: numpy\nVersion: 1.26.4\n"
 DAMAGED = {
     "not valid UTF-8": NUMPY_METADATA + b"Summary: caf\xe9\n",
@@ -292,7 +292,7 @@ def test_numpy_metadata_that_cannot_be_read_leaves_the_tags_to_decide(
     version = "1.26.4" if damage is None else None
     assert build == (version, {tag})
     if built_for == RUNNING:
-        assert problem is None  # it loads here, whatever its METADATA says
+        assert problem is None  # no mismatch to report, whatever its METADATA says
     else:
         numpy = "numpy" if version is None else f"numpy {version}"
         assert problem == (

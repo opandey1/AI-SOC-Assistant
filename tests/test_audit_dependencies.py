@@ -214,6 +214,21 @@ def test_packages_for_other_platforms_need_no_audit(monkeypatch, tmp_path):
     assert _run_with(monkeypatch, tmp_path, _report(), returncode=0, lock=lock)[0] == 0
 
 
+def test_an_entry_is_stale_only_where_its_package_is_locked(monkeypatch, tmp_path, capsys):
+    # CI audits three locks against one list, and only the runtime lock has Pillow.
+    status, _ = _run_with(monkeypatch, tmp_path, _report(), returncode=0)
+    assert status == 0
+    assert "No longer reported" not in capsys.readouterr().out
+
+    fixed = _report()
+    fixed["dependencies"].append({"name": "Pillow", "version": "13.1.0", "vulns": []})
+    status, _ = _run_with(monkeypatch, tmp_path, fixed, returncode=0)
+    assert status == 0
+    out = capsys.readouterr().out
+    assert "remove from the accepted list: pillow GHSA-aaaa-aaaa-aaaa" in out
+    assert "remove from the accepted list: pillow PYSEC-2026-1" in out
+
+
 def test_acceptances_expire_at_their_review_date(monkeypatch, tmp_path, capsys):
     status, calls = _run_with(monkeypatch, tmp_path, _report(), today="2027-03-07")
     assert (status, calls) == (1, [])
@@ -222,6 +237,9 @@ def test_acceptances_expire_at_their_review_date(monkeypatch, tmp_path, capsys):
     assert _run_with(monkeypatch, tmp_path, accepted_only, today="2027-03-06")[0] == 0
 
 
-def test_the_committed_list_accepts_nothing():
+def test_the_committed_list_accepts_only_the_reviewed_advisory():
     # A new acceptance is a reviewed decision; update this test with it.
-    assert audit.parse_accepted(audit.ACCEPTED.read_text(encoding="utf-8")) == (None, set())
+    assert audit.parse_accepted(audit.ACCEPTED.read_text(encoding="utf-8")) == (
+        date(2027, 1, 15),
+        {("pillow", "GHSA-rr9w-vmjp-9cg9")},
+    )
