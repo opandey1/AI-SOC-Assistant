@@ -65,9 +65,10 @@ def numpy_build() -> tuple[str | None, set[str]] | None:
     """numpy's version and the Python tags of the wheel it was installed from.
 
     None when numpy is not installed, or when its WHEEL file records no tags (a conda or
-    source install) or cannot be read: then there is nothing to compare. The version is
-    None when numpy's METADATA cannot be read or names none: whether numpy loads depends
-    on the tags alone, so they still decide, and only the message leaves the version out.
+    source install) or cannot be read: then there is nothing to compare. The version is the
+    one importlib.metadata supplies: from a PKG-INFO beside a METADATA that cannot be opened
+    or is empty, or None when it supplies none or the metadata is not UTF-8. Whether numpy
+    loads depends on the tags alone, so they still decide; only the message needs it.
     """
 
     try:
