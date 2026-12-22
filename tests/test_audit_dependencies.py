@@ -237,6 +237,9 @@ def test_acceptances_expire_at_their_review_date(monkeypatch, tmp_path, capsys):
     assert _run_with(monkeypatch, tmp_path, accepted_only, today="2027-03-06")[0] == 0
 
 
-def test_the_committed_list_accepts_nothing():
+def test_the_committed_list_accepts_only_the_reviewed_advisory():
     # A new acceptance is a reviewed decision; update this test with it.
-    assert audit.parse_accepted(audit.ACCEPTED.read_text(encoding="utf-8")) == (None, set())
+    assert audit.parse_accepted(audit.ACCEPTED.read_text(encoding="utf-8")) == (
+        date(2027, 1, 15),
+        {("pillow", "GHSA-rr9w-vmjp-9cg9")},
+    )

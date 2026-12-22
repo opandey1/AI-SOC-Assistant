@@ -1,10 +1,27 @@
 # pip-audit advisories accepted after review. scripts/audit_dependencies.py fails
 # the build on any advisory not listed here, and on every run after review-by.
 #
-# None are accepted. The 42 Pillow 12.3.0 advisories accepted on 6 December 2026
-# were removed the same day, when the owner dropped Python 3.10 (end of life since
-# 1 October 2026) and Streamlit moved to 1.68.0, which allows Pillow 13.0.0.
+# Accepted by the owner on 22 December 2026, until 15 January 2027: one advisory in
+# Pillow 13.0.0, published that day (CVE-2026-137940, medium). Dividing the smallest
+# 32-bit integer by -1 with ImageMath, or taking that remainder, crashes the process.
+# Every release up to 13.0.0 is affected and none has the fix, which was merged
+# upstream on 27 November (python-pillow/Pillow pull request 10641). The next
+# scheduled release is on 2 January 2027.
+#
+# Reachability, from a search on 22 December 2026: no code in this repository or in the
+# packages the locks install refers to ImageMath, except Pillow's own module (Windows
+# builds searched, compiled files included). The console takes no images: it has no
+# file upload, st.image or camera input.
+#
+# Exit: when a release has the fix, pin it in requirements.in, regenerate the locks and
+# remove the entry and its review-by date.
+#
+# The 42 Pillow 12.3.0 advisories accepted on 6 December 2026 were removed the same
+# day, when the owner dropped Python 3.10 (end of life since 1 October 2026) and
+# Streamlit moved to 1.68.0, which allows Pillow 13.0.0.
 #
 # To accept an advisory, record why and add a review-by date (required whenever
 # the list has entries).
 # Format: review-by: YYYY-MM-DD, then one '<package> <advisory ID>' per line.
+review-by: 2027-01-15
+pillow GHSA-rr9w-vmjp-9cg9

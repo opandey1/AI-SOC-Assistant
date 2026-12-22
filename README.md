@@ -358,8 +358,8 @@ python -m pytest browser_tests --browser chromium
 
 - **Dependencies**: three locks (runtime, test and browser tools), checked by
   `python -m scripts.check_environment`, and a blocking `pip-audit` gate
-  (`python -m scripts.audit_dependencies`) with an empty acceptance list, run in CI on Python
-  3.11 and 3.12 ([advisory history and update procedure](docs/dependencies.md)).
+  (`python -m scripts.audit_dependencies`) whose exceptions are reviewed and dated, run in CI
+  on Python 3.11 and 3.12 ([advisory history and update procedure](docs/dependencies.md)).
 - **Container image**: built non-root, smoke-tested through Compose on synthetic data, and
   blocked on any fixable vulnerability Grype finds
   ([docs/container_checks.md](docs/container_checks.md)).
