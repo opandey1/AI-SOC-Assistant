@@ -58,9 +58,10 @@ reports that `METADATA` rather than trust the other file. pip fails on a `METADA
 not UTF-8 as well (`pip list` and `--force-reinstall` alike), so the check says to replace
 the environment as above rather than reinstall. A file that another program holds open is
 to be released first, and a record outside the environment's own site-packages is to be
-taken off Python's path. The console always judges numpy by its wheel tags. Its message
-gives the version Python's metadata reader supplies, which can come from that `PKG-INFO`,
-and leaves it out when there is none or numpy's `METADATA` is not UTF-8.
+taken off Python's path. When numpy's record has wheel tags, the console compares them
+with the running Python; a match does not establish that numpy will load. Its message gives
+the version Python's metadata reader supplies, which can come from that `PKG-INFO`, and
+leaves it out when there is none or numpy's `METADATA` is not UTF-8.
 
 `requirements.txt` is a lock: it fixes every runtime package at one version, for local
 installs, CI and Docker alike. `python -m scripts.check_environment` tells you whether an

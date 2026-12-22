@@ -67,8 +67,9 @@ def numpy_build() -> tuple[str | None, set[str]] | None:
     None when numpy is not installed, or when its WHEEL file records no tags (a conda or
     source install) or cannot be read: then there is nothing to compare. The version is the
     one importlib.metadata supplies: from a PKG-INFO beside a METADATA that cannot be opened
-    or is empty, or None when it supplies none or the metadata is not UTF-8. Whether numpy
-    loads depends on the tags alone, so they still decide; only the message needs it.
+    or is empty, or None when it supplies none or the metadata is not UTF-8. The tags alone
+    are compared with the running Python, and a match does not establish that numpy will
+    load; only the message uses the version.
     """
 
     try:
