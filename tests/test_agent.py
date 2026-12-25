@@ -2,7 +2,9 @@
 
 import logging
 from datetime import datetime
+from itertools import count
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -102,7 +104,11 @@ def test_build_agent_passes_the_system_prompt_to_create_agent(monkeypatch):
     assert build_agent("ollama") is expected_agent
     # ``create_agent`` (langchain 1.x) replaced LangGraph's deprecated
     # ``create_react_agent``; it takes the system prompt as ``system_prompt``.
-    assert calls == {"llm": fake_llm, "tools": [], "kwargs": {"system_prompt": SYSTEM_PROMPT}}
+    assert calls == {
+        "llm": fake_llm,
+        "tools": [],
+        "kwargs": {"system_prompt": SYSTEM_PROMPT, "middleware": []},
+    }
 
 
 def test_pinned_langgraph_runs_a_real_empty_tool_graph_without_network(monkeypatch, caplog):
@@ -168,6 +174,98 @@ def test_build_agent_only_enables_threat_intelligence_by_explicit_opt_in(monkeyp
     build_agent("ollama")
 
     assert {tool.name for tool in calls["tools"]} == {"lookup_ip_reputation", "lookup_cve"}
+
+
+WHEN = "2026-12-25T09:00:00+00:00"
+TEMPLATE_TICKET = render_template_ticket(SAMPLE_BUNDLE, src_ip="192.168.1.47", timestamp=WHEN)
+# Section 1 is the AI's own words, so this draft is accepted and differs from the template.
+AI_TICKET = TEMPLATE_TICKET.replace("Summary**\n", "Summary**\nWritten by the test model. ", 1)
+
+
+@pytest.fixture
+def lookups(monkeypatch):
+    """Threat lookups on, with stand-ins that contact nothing. Lists the ones that ran."""
+
+    made = []
+
+    def lookup_ip_reputation(ip_address: str) -> str:
+        """Check an address."""
+        made.append(ip_address)
+        return "Abuse Score: 0/100"
+
+    def lookup_cve(service_name: str) -> str:
+        """Search for CVEs."""
+        made.append(service_name)
+        return "No recent CVEs"
+
+    monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", "true")
+    monkeypatch.setattr("src.agent.lookup_ip_reputation", lookup_ip_reputation)
+    monkeypatch.setattr("src.agent.lookup_cve", lookup_cve)
+    return made
+
+
+def _asks_for(*lookups):
+    """A model reply that asks for these lookups: an address or a service name each."""
+
+    from langchain_core.messages import AIMessage
+
+    calls = [
+        (
+            {"name": "lookup_ip_reputation", "args": {"ip_address": value}}
+            if value[0].isdigit()
+            else {"name": "lookup_cve", "args": {"service_name": value}}
+        )
+        for value in lookups
+    ]
+    return AIMessage(content="", tool_calls=[call | {"id": str(uuid4())} for call in calls])
+
+
+def _ticket_from(monkeypatch, replies, on_request=lambda run_manager: None):
+    """Generate one ticket with the real agent graph and a model that gives these replies.
+
+    Returns the ticket and how many times the model was asked.
+    """
+
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    requests = []
+
+    class ScriptedModel(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            requests.append(on_request(run_manager))
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    model = ScriptedModel(messages=iter(replies))
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider: model)
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider="ollama", timestamp=WHEN
+    )
+    return ticket, len(requests)
+
+
+def test_a_model_that_keeps_asking_gets_four_lookups_and_the_template(monkeypatch, lookups, caplog):
+    endless = (_asks_for("192.0.2.1") for _ in count())
+    with caplog.at_level(logging.WARNING, logger="src.agent"):
+        assert _ticket_from(monkeypatch, endless) == (TEMPLATE_TICKET, 6)
+    assert len(lookups) == 4
+    assert "reason=provider_error detail=ModelCallLimitExceededError" in caplog.text
+
+
+def test_lookups_of_both_kinds_share_one_limit_and_the_draft_is_kept(monkeypatch, lookups):
+    """Ten in one message: four run, the rest are refused, and the model can still answer."""
+
+    together = [_asks_for(*["192.0.2.1", "http"] * 5), AI_TICKET]
+    assert _ticket_from(monkeypatch, together) == (AI_TICKET, 2)
+    assert sorted(lookups) == ["192.0.2.1"] * 2 + ["http"] * 2
+
+    # The next ticket gets its own four, here one at a time with a refused fifth.
+    lookups.clear()
+    one_by_one = [*(_asks_for("http") for _ in range(5)), AI_TICKET]
+    assert _ticket_from(monkeypatch, one_by_one) == (AI_TICKET, 6)
+    assert lookups == ["http"] * 4
 
 
 def test_source_ip_is_validated_before_spl_or_llm_invocation():

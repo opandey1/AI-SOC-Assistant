@@ -75,6 +75,8 @@ _VALID_DIRECTIONS = {
 }
 _MAX_TICKET_LENGTH = 50_000
 _NVD_LOOKBACK_DAYS = 119  # NVD rejects publication-date windows longer than 120 days.
+_MAX_LOOKUPS_PER_TICKET = 4
+_MAX_MODEL_CALLS_PER_TICKET = 6  # Four lookups one at a time, a refused fifth, the answer.
 _CLASS_LABELS = {"normal", "dos", "probe", "r2l", "u2r", "unknown", "anomaly"}
 _RISKY_SPL_COMMANDS = {
     "collect",
@@ -344,6 +346,7 @@ def build_agent(
     by default."""
 
     from langchain.agents import create_agent
+    from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
     from langchain_core.tools import tool
 
     active_provider = provider or os.getenv("SOC_LLM_PROVIDER", "ollama")
@@ -353,13 +356,20 @@ def build_agent(
         if enable_threat_intel is None
         else bool(enable_threat_intel)
     )
-    tools = []
+    tools, limits = [], []
     if threat_intel_enabled:
         tools = [tool(lookup_ip_reputation), tool(lookup_cve)]
+        # Each lookup calls an outside service, and ``create_agent`` alone allows 9,999 steps.
+        # Extra lookups are refused and the model is told to stop asking. If it still does
+        # not answer, the run raises and the ticket falls back to the template.
+        limits = [
+            ToolCallLimitMiddleware(run_limit=_MAX_LOOKUPS_PER_TICKET, exit_behavior="continue"),
+            ModelCallLimitMiddleware(run_limit=_MAX_MODEL_CALLS_PER_TICKET, exit_behavior="error"),
+        ]
 
     # ``create_agent`` replaces LangGraph's deprecated ``create_react_agent`` and takes the
     # system prompt as ``system_prompt``.
-    return create_agent(llm, tools, system_prompt=SYSTEM_PROMPT)
+    return create_agent(llm, tools, system_prompt=SYSTEM_PROMPT, middleware=limits)
 
 
 def _percent(value: float | int | None) -> str:

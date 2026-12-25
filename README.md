@@ -328,7 +328,8 @@ the image checks.
   including the connection evidence, to the external API; configure their keys only where that
   is permitted for the telemetry.
 - **Threat intelligence** is off for every provider. `SOC_ENABLE_THREAT_INTEL=true` allows
-  AbuseIPDB (`ABUSEIPDB_API_KEY`) and NVD lookups, which can disclose the source IP or service.
+  AbuseIPDB (`ABUSEIPDB_API_KEY`) and NVD lookups, at most four per ticket, which can disclose
+  the source IP or service.
 - **Model files** are joblib artifacts: load only ones you trust. A legacy
   `models/soc_model.joblib` works until the first promotion, which keeps a rollback snapshot.
 - **Console HTML**: the helpers in `src/ui.py` escape the dynamic text they insert (source IPs,
