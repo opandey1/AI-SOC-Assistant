@@ -787,3 +787,27 @@ Before the fix, case 23 found 8 stale elements and case 24 found 12; with it, no
 positions and sizes of the elements on Triage, Review queue and Model (empty, with a
 candidate, and with its history open) were compared at 1440 px before and after the fix,
 and none moved.
+
+## Disposition Card Follow-Up - 25 December 2026
+
+In a local run of all 52 cases, in three groups at once,
+`test_review_validation_save_and_model_cohort[chromium-390]` failed once with "Cannot read
+properties of null (reading 'getBoundingClientRect')". It passed when rerun.
+
+- **Cause, in the test.** Streamlit downloads a control's code the first time a page shows
+  that control, and draws a grey placeholder until the code arrives. The review form is then
+  already visible and nothing is stale, so `select_ticket` returned before the disposition
+  cards existed, and `disposition_cards` measured them at once.
+- **Fix.** `disposition_cards` now measures the radio group itself, so Playwright waits for
+  it. Application code is unchanged; no retries, fixed sleeps or longer timeouts were added.
+
+Verification, with that one file (`Radio.*.js`) arriving 1.5 s late: the test on `main`
+(`998f865`) failed at 390 and 1440 px, the widths tried, with the same message; with the fix
+it passed at all four widths. On the same page the old and the new helper measured the same
+at every width, and with the styles from before C10 both still failed at 1024 and 1440 px,
+where that fault shows.
+
+Of the 52 cases, 51 then passed in one run. The contrast case failed once, in code this change
+does not touch: it measured the DOS button, still disabled, before the rerun that enables it.
+With everything the page sends to the app 0.4 s late, `main` fails the same way. That test is
+not fixed here.

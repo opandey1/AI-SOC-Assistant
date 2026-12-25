@@ -110,9 +110,10 @@ def layout(console, name):
 def disposition_cards(page):
     """Each description sits inside its option's card, and every card spans the group (C10)."""
 
-    geometry = page.locator(".st-key-review_disposition").evaluate("""root => {
+    # Streamlit loads the radio's code on first use, so the form can be visible before its cards
+    # exist. evaluate() waits for the element it is called on: the group, not the form.
+    geometry = page.locator(".st-key-review_disposition [role=radiogroup]").evaluate("""group => {
             const box = el => el.getBoundingClientRect().toJSON();
-            const group = root.querySelector('[role=radiogroup]');
             return {group: box(group), cards: [...group.children].map(card => ({
                 card: box(card),
                 label: box(card.querySelector('[data-testid=stRadioOption]')),
