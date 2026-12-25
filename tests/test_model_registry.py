@@ -73,7 +73,7 @@ def register(registry, report, *, parent=0, reference=None, reference_metrics=No
         model_version="fixture",
     )
     for i in range(5):
-        ticket = store.log_analysis(analysis, event_id=f"test-{i}", source="test")
+        ticket = store.log_analysis(analysis, event_id=f"test-{i}", source="test").id
         if not store.get_ticket(ticket).reviewed_by:
             for name in ("alice", "bob"):
                 store.record_review(

@@ -2,11 +2,12 @@
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from src.feedback import REVIEW_WRITER_VERSION, FeedbackStore, main
+from src.feedback import REVIEW_WRITER_VERSION, FeedbackStore, StoredTicket, main
 from src.feedback_policy import build_cohort
 from src.runtime import ConnectionAnalysis
 from src.train import ConnectionScore
@@ -39,19 +40,22 @@ def _analysis(*, alert: bool = True) -> ConnectionAnalysis:
 def test_ticket_logging_is_idempotent_and_review_history_is_append_only(tmp_path: Path):
     store = FeedbackStore(tmp_path / "feedback.db")
 
-    first_id = store.log_analysis(
+    first = store.log_analysis(
         _analysis(),
         event_id="event-1",
         source="unit-test",
         observed_at="2026-08-11T10:00:00+00:00",
     )
-    duplicate_id = store.log_analysis(
-        _analysis(),
+    repeat = store.log_analysis(
+        replace(_analysis(), ticket="a later draft"),
         event_id="event-1",
         source="unit-test",
     )
+    first_id = first.id
 
-    assert duplicate_id == first_id
+    assert first == StoredTicket(first_id, "incident ticket", is_new=True)
+    assert repeat == StoredTicket(first_id, "incident ticket", is_new=False)
+    assert store.get_ticket(first_id).ticket_text == "incident ticket"
     assert store.summary() == {
         "total": 1,
         "reviewed": 0,
@@ -105,7 +109,7 @@ def _rows(path: Path, query: str) -> list[tuple]:
 
 def _store_with_ticket(path: Path) -> tuple[FeedbackStore, int]:
     store = FeedbackStore(path)
-    return store, store.log_analysis(_analysis(), event_id="event-1", source="unit-test")
+    return store, store.log_analysis(_analysis(), event_id="event-1", source="unit-test").id
 
 
 def test_false_positive_needs_an_explicit_class_and_nothing_is_written(tmp_path: Path):

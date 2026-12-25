@@ -8,7 +8,7 @@ import math
 import os
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -42,7 +42,7 @@ class StreamSummary:
     processed: int
     alerts: int
     normals: int
-    stored_tickets: int
+    stored_tickets: int  # new ones: a repeated event keeps the ticket it has
 
 
 def _utc_now() -> str:
@@ -249,7 +249,10 @@ def process_event_stream(
     store: Any | None = None,
     on_analysis: Callable[[ConnectionEvent, ConnectionAnalysis], None] | None = None,
 ) -> StreamSummary:
-    """Analyze a stream and persist every generated alert ticket."""
+    """Analyze a stream and persist every generated alert ticket.
+
+    ``on_analysis`` receives the ticket as stored, which a repeated event does not change.
+    """
 
     processed = alerts = stored = 0
     for event in events:
@@ -264,13 +267,14 @@ def process_event_stream(
         if analysis.score.fused_anomaly:
             alerts += 1
             if store is not None:
-                store.log_analysis(
+                ticket = store.log_analysis(
                     analysis,
                     event_id=event.event_id,
                     source=event.source,
                     observed_at=event.observed_at,
                 )
-                stored += 1
+                stored += ticket.is_new
+                analysis = replace(analysis, ticket=ticket.text)
         if on_analysis is not None:
             on_analysis(event, analysis)
 
@@ -441,7 +445,7 @@ def main() -> None:
     else:
         print(
             f"Processed {result.processed} event(s): {result.alerts} alert(s), "
-            f"{result.normals} normal, {result.stored_tickets} ticket(s) stored."
+            f"{result.normals} normal, {result.stored_tickets} new ticket(s) stored."
         )
 
 

@@ -229,7 +229,24 @@ def test_replay_feed_retention_and_end_of_file(console):
     select(page, "JSON record")
     expect(page.get_by_role("textbox", name="Connection JSON", exact=True)).to_be_visible()
     expect(page.get_by_text("3 processed / 3 requested", exact=True)).to_be_visible()
+
+    # Row 1 again: its event already has a ticket, so that ticket is shown and downloaded.
     select(page, "Live replay")
+    page.get_by_role("spinbutton", name="Start row", exact=True).fill("1")
+    page.get_by_role("spinbutton", name="Events", exact=True).fill("1")
+    page.locator(".st-key-triage_submit button").click()
+    expect(page.get_by_text("Replay complete: 1 of 1 requested", exact=True)).to_be_visible()
+    expect(page.get_by_text("ALREADY STORED AS TICKET #2", exact=True)).to_be_visible()
+    expect(page.get_by_text(re.compile("so nothing new was stored"))).to_be_visible()
+    with page.expect_download() as download:
+        page.locator('[data-testid="stDownloadButton"] button').click()
+    destination = console.artifacts / "repeated-ticket.md"
+    download.value.save_as(destination)
+    assert rows(console, "SELECT id, ticket_text FROM tickets WHERE id > 1") == [
+        (2, destination.read_bytes().decode("utf-8"))
+    ]
+    layout(console, "replay-repeat")
+
     page.get_by_role("spinbutton", name="Start row", exact=True).fill("2")
     page.get_by_role("spinbutton", name="Events", exact=True).fill("5")
     page.locator(".st-key-triage_submit button").click()
