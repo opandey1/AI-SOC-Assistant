@@ -29,8 +29,8 @@ def _log_fallback(provider: str, reason: str, detail: str = "-") -> None:
     )
 
 
-# NOTE: ``requests``, ``langchain`` and ``langgraph`` are imported lazily inside the
-# functions that need them. This keeps the deterministic ``template`` / ``--no-llm``
+# NOTE: ``requests``, ``langchain``, ``langgraph`` and ``langsmith`` are imported lazily
+# inside the functions that need them. This keeps the deterministic ``template`` / ``--no-llm``
 # path (and the unit-test suite and CI) importable without the heavy LLM dependencies.
 
 
@@ -848,8 +848,16 @@ def generate_incident_ticket(
         f"Detection timestamp: {detected_at}"
     )
     try:
-        agent = agent_executor or build_agent(active_provider)
-        result = agent.invoke({"messages": [("user", message)]})
+        from langsmith import tracing_context
+
+        # With a LangSmith tracing variable set, for any project on this computer, LangChain
+        # would upload the whole run, evidence and source IP included, for every provider.
+        # With tracing off, it refuses to run while one of these two older ones is set.
+        for variable in ("LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"):
+            os.environ.pop(variable, None)
+        with tracing_context(enabled=False):
+            agent = agent_executor or build_agent(active_provider)
+            result = agent.invoke({"messages": [("user", message)]})
         ticket = _extract_agent_ticket(result)
     except Exception as exc:  # Provider/tool failure must not prevent deterministic triage.
         _log_fallback(active_provider, "provider_error", type(exc).__name__)

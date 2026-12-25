@@ -268,6 +268,41 @@ def test_lookups_of_both_kinds_share_one_limit_and_the_draft_is_kept(monkeypatch
     assert lookups == ["http"] * 4
 
 
+@pytest.mark.parametrize("prefix", ["LANGSMITH", "LANGCHAIN"])
+@pytest.mark.parametrize("name", ["TRACING", "TRACING_V2"])
+def test_a_tracing_variable_never_uploads_a_ticket_run(monkeypatch, lookups, prefix, name):
+    """LangChain attaches an uploading tracer to every run while one of these is "true"."""
+
+    from langsmith.utils import get_env_var, tracing_is_enabled
+
+    monkeypatch.setenv(f"{prefix}_{name}", "true")
+    # LangChain refuses to run untraced while this one, or LANGCHAIN_TRACING, is set.
+    monkeypatch.setenv("LANGCHAIN_HANDLER", "langchain")
+    # A closed port on this computer, so that a failure here contacts nobody.
+    monkeypatch.setenv("LANGSMITH_ENDPOINT", "http://127.0.0.1:9")
+    seen = []
+
+    def lookup_cve(service_name: str) -> str:
+        """Search for CVEs."""
+        seen.append(("lookup", tracing_is_enabled(), []))  # LangGraph runs it in a thread
+        return "No recent CVEs"
+
+    def on_request(run_manager):
+        tracers = [handler for handler in run_manager.handlers if "Tracer" in str(type(handler))]
+        seen.append(("model", tracing_is_enabled(), tracers))
+
+    monkeypatch.setattr("src.agent.lookup_cve", lookup_cve)
+    get_env_var.cache_clear()  # LangSmith remembers what it read
+    try:
+        assert tracing_is_enabled(), "the variable has no effect, so this test shows nothing"
+        ticket, _ = _ticket_from(monkeypatch, [_asks_for("http"), AI_TICKET], on_request)
+    finally:
+        get_env_var.cache_clear()
+
+    assert ticket == AI_TICKET
+    assert seen == [("model", False, []), ("lookup", False, []), ("model", False, [])]
+
+
 def test_source_ip_is_validated_before_spl_or_llm_invocation():
     class MustNotRun:
         def invoke(self, payload):  # pragma: no cover - execution would fail the test
