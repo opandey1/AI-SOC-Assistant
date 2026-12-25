@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import tomllib
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -460,6 +461,15 @@ def test_partial_replay_retains_only_completed_events(triage_runtime):
     app.run()
     assert len(app.dataframe[0].value) == 1
     assert app.error and app.warning
+
+
+def test_the_console_answers_only_on_this_computer_by_default():
+    """It has no sign-in. In Docker, Compose's own address must win for its port to work."""
+
+    config = tomllib.loads((PROJECT_ROOT / ".streamlit/config.toml").read_text("utf-8"))
+    assert config["server"]["address"] == "127.0.0.1"
+    compose = (PROJECT_ROOT / "docker-compose.yml").read_text("utf-8")
+    assert '"--server.address=0.0.0.0"' in compose and '"127.0.0.1:8501:8501"' in compose
 
 
 def test_database_change_clears_result_and_replay_feed(triage_runtime):

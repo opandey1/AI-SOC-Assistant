@@ -1,4 +1,7 @@
 [server]
+# The console has no sign-in, so it answers only on this computer. A --server.address on the
+# command line wins: Docker Compose passes one, and publishes the port on this computer only.
+address = "127.0.0.1"
 enableStaticServing = true
 
 [theme]
