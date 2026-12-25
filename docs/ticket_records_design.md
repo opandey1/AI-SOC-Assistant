@@ -1,7 +1,7 @@
 # Design: Ticket Records, Event Log and Retention
 
-**Status:** Proposed. Nothing here is built. Each phase needs the owner's go-ahead and
-its own review.
+**Status:** Proposed. Only the four small fixes of Phase 0 are built. Each later phase
+needs the owner's go-ahead and its own review.
 **Date:** 25 December 2026
 **Deciders:** repository owner; reviewed under `AGENT-PROTOCOL.md`
 **Covers:** ticket traces (J4), structured application events (F2), and minimisation,
@@ -27,7 +27,7 @@ This design proposes:
 4. **Retention, access and backup rules** for everything the app stores. Tickets and
    reviews are never deleted automatically.
 
-The owner has seven decisions to make ([Decisions Needed](#decisions-needed)).
+Six of the owner's seven decisions are still open ([Decisions Needed](#decisions-needed)).
 
 ## What the App Does Today
 
@@ -62,8 +62,8 @@ same computer. No real provider, lookup service or LangSmith server was contacte
 
 | Gap | What was checked | Proposed fix (Phase 0) |
 |---|---|---|
-| **LangSmith tracing copies alert data.** If a tracing variable, such as `LANGSMITH_TRACING` or the older `LANGCHAIN_TRACING_V2`, is `true` in the app's environment, perhaps for another project, LangChain uploads every AI run. That includes Ollama runs, which the README says keep the prompt on the configured server. | With either of those two set, the stand-in server received the prompt and the source IP. With `LANGSMITH_TRACING`, no API key was needed for the upload to be sent. With no variable set, or with tracing blocked in code, it received nothing. | Run the AI inside `langsmith.tracing_context(enabled=False)`, which [overrides every such variable](https://docs.langchain.com/langsmith/trace-with-langchain). `langsmith` is already locked through LangChain; importing it means naming it in `requirements.in`. |
-| **Nothing limits the lookups for one ticket.** `create_agent` allows 9,999 steps. | A fake AI that always asked for another lookup had made 300 when the test stopped it. With a limit of 12 steps, the run ended after 6 and the app used its template. | At most four lookups and 12 steps per ticket. |
+| **LangSmith tracing copies alert data.** If a tracing variable, such as `LANGSMITH_TRACING` or the older `LANGCHAIN_TRACING_V2`, is `true` in the app's environment, perhaps for another project, LangChain uploads every AI run. That includes Ollama runs, which the README says keep the prompt on the configured server. | With either of those two set, the stand-in server received the prompt and the source IP. With `LANGSMITH_TRACING`, no API key was needed for the upload to be sent. With no variable set, or with tracing blocked in code, it received nothing. | Run the AI inside `langsmith.tracing_context(enabled=False)`, which [overrides every such variable](https://docs.langchain.com/langsmith/trace-with-langchain). `langsmith` is already locked through LangChain; importing it means naming it in `requirements.in`. LangChain refuses to run untraced while one of its two oldest variables, `LANGCHAIN_TRACING` and `LANGCHAIN_HANDLER`, is set, so the app drops both from its own process. |
+| **Nothing limits the lookups for one ticket.** `create_agent` allows 9,999 steps. | A fake AI that always asked for another lookup had made 300 when the test stopped it. With the fix, it got four and the app used its template. | At most four lookups and six requests to the AI per ticket. |
 | **The console answers on every network interface** when started with the README's `streamlit run streamlit_app.py`, and it has no sign-in. Docker is not affected: Compose publishes the port on this computer only. | Read in the installed Streamlit 1.68: with no address set, it listens on `0.0.0.0`. Whether another computer gets through also depends on the firewall, which was not tested. | `address = "127.0.0.1"` in `.streamlit/config.toml`. The address in Compose's own command still wins (checked with `streamlit config show`). |
 | **A repeated event shows text that was not stored.** The store keeps the first ticket for an event, but the console shows and downloads the new one under the stored ticket's number. From the template, only the time differs; an AI draft can differ throughout. | The same dataset row replayed twice in the real console: ticket #1 both times, the second text on screen, the first in the database. | Show and download the stored text. |
 
@@ -131,12 +131,13 @@ filled in.
 |---|---|
 | `ticket_id`, `position` | The ticket's number and the lookup's place in the run |
 | `lookup` | `ip_reputation` or `cve` |
-| `result` | `found`, `none_found`, `not_configured`, `invalid_input`, `unavailable`, `invalid_response`, `over_limit` |
+| `result` | `found`, `none_found`, `not_configured`, `invalid_input`, `unavailable`, `invalid_response` |
 | `own_address` | For an IP lookup with a valid address, whether it was the ticket's own source IP; otherwise empty |
 
 - A request left the app for `found`, `none_found`, `unavailable` and
   `invalid_response`. For `unavailable`, it may not have arrived.
-- A ticket has at most five lookup rows: the four allowed and the first one refused.
+- A ticket has at most four lookup rows. A lookup over the limit is refused before it
+  runs, so it sends nothing and gets no row.
 - `server` and `provider` describe how the app was configured. They are not proof of
   where the data went: a base-address variable can point any provider at another server.
   In Compose, Ollama runs in its own container, so it reads `other`.
@@ -162,9 +163,9 @@ filled in.
 1. **One new function** in `src/agent.py` returns the text together with its record.
    `generate_incident_ticket` keeps its arguments and still returns only the text.
 2. **Lookups note their own result.** `build_agent` gives the AI wrapped versions that
-   add the name and result code to a list belonging to that run, and enforce the limit
-   of four. The run's messages are not enough: when a provider fails half way, they are
-   lost (tested). LangGraph can run several lookups at once, so the list needs a lock.
+   add the name and result code to a list belonging to that run. The run's messages are
+   not enough: when a provider fails half way, they are lost (tested). LangGraph can run
+   several lookups at once, so the list needs a lock.
 3. **`ConnectionAnalysis` gains one optional field,** so existing callers keep working.
    The console, the command line and the stream consumer all get tickets through it.
 4. **`FeedbackStore.log_analysis` writes everything in one transaction:** the ticket,
@@ -293,7 +294,7 @@ the whole `state` folder.
   recorded"; deleting a ticket deletes its record.
 - **Training:** `review_snapshot`, `feedback_examples` and the cohort digest are
   identical with and without records.
-- **Phase 0:** no upload with any tracing variable set; the step and lookup limits;
+- **Phase 0:** no upload with any tracing variable set; the lookup and AI-request limits;
   the console's address in a local run and in Compose; the stored text shown for a
   repeated event.
 - **Event log:** two processes at once; a change of date; a folder that cannot be
@@ -303,7 +304,7 @@ the whole `state` folder.
 
 Each phase is its own branch and review.
 
-0. **Four small fixes.** No new data.
+0. **Four small fixes.** No new data. Built on 25 December on `claude/alert-data-gaps`.
 1. **Recording,** with the command-line counts. Nothing changes on screen.
 2. **Showing it** in the console and the download. This changes Triage and the review
    queue, so it should land before the Figma redraw starts or wait until it ends. The
@@ -313,9 +314,9 @@ Each phase is its own branch and review.
 
 ## Decisions Needed
 
-- **D1 The Phase 0 fixes.** Recommended: all four. Two have a cost: this app can no
-  longer be traced with LangSmith without a code change, and opening the console from
-  another device needs an explicit `--server.address`.
+- **D1 The Phase 0 fixes.** Decided on 25 December: all four. Two have a cost: this app
+  can no longer be traced with LangSmith without a code change, and opening the console
+  from another device needs an explicit `--server.address`.
 - **D2 The fields.** Recommended: as listed, including the model name the provider
   reports.
 - **D3 Refused AI drafts.** Recommended: never kept. The cost is that a refusal can be
