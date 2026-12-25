@@ -139,10 +139,13 @@ def test_rendered_text_and_control_boundaries_meet_wcag_aa(console):
     report.text("review filter", page.locator(f".st-key-review_state {SELECTED_SEGMENT} p"))
     select_ticket(page)
     disposition(page, "False positive")
-    settled(page)
-    report.custom_text("review detail")
     pills = page.locator(".st-key-review_corrected_class")
     dos = pills.get_by_role("radio", name="DOS", exact=True)
+    # The rerun that enables the class buttons takes a moment to start, and nothing is stale
+    # until then, so settled() alone could pass while DOS is still drawn as disabled.
+    expect(dos).to_be_enabled()
+    settled(page)
+    report.custom_text("review detail")
     report.text("corrected class", dos.locator("p"))
     dos.hover()
     report.text("corrected class, hovered", dos.locator("p"))
