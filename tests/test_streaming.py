@@ -154,10 +154,10 @@ def test_process_stream_persists_alerts_only(monkeypatch):
     assert store.events[0][1]["event_id"] == "alert"
 
 
-def test_a_repeated_event_passes_on_its_stored_ticket_and_is_not_counted(monkeypatch, tmp_path):
+def test_a_repeated_event_shows_its_stored_ticket_and_says_so(monkeypatch, tmp_path, capsys):
     """Kafka can deliver an event twice, and a second replay uses the same event IDs."""
 
-    drafts = iter(["first draft", "second draft"])
+    drafts = iter(["first draft", "second draft", "third draft"])
     monkeypatch.setattr(
         src.streaming,
         "analyze_raw_connection",
@@ -165,18 +165,30 @@ def test_a_repeated_event_passes_on_its_stored_ticket_and_is_not_counted(monkeyp
     )
     store = FeedbackStore(tmp_path / "feedback.db")
     event = ConnectionEvent("event-7", "now", "192.0.2.7", "test", _record())
-    shown = []
 
     summary = process_event_stream(
-        [event, event],
+        [event, event, replace(event, event_id="event-8")],
         runtime=SimpleNamespace(),
         store=store,
-        on_analysis=lambda event, analysis: shown.append(analysis.ticket),
+        on_analysis=src.streaming._print_analysis,
     )
 
-    assert summary == StreamSummary(processed=2, alerts=2, normals=0, stored_tickets=1)
-    assert [ticket.ticket_text for ticket in store.list_tickets()] == ["first draft"]
-    assert shown == ["first draft", "first draft"]
+    assert summary == StreamSummary(processed=3, alerts=3, normals=0, stored_tickets=2)
+    assert [ticket.ticket_text for ticket in store.list_tickets()] == ["third draft", "first draft"]
+    verdict = "192.0.2.7 -> DOS (fused confidence 70.0%, reason random_forest)"
+    assert capsys.readouterr().out.splitlines() == [
+        f"[now] event-7 {verdict}",
+        "first draft",
+        "",
+        f"[now] event-7 {verdict}",
+        "Already stored as ticket #1, so nothing new was stored. The ticket below is the stored "
+        "one; the line above is from this run.",
+        "first draft",
+        "",
+        f"[now] event-8 {verdict}",
+        "third draft",
+        "",
+    ]
 
 
 @pytest.mark.parametrize("value", ["-0.1", "1.1", "nan", "inf"])

@@ -49,7 +49,7 @@ docker compose --profile streaming up --build
 ### What changed
 
 - Added `src/feedback.py` with WAL-enabled SQLite storage.
-- Ticket writes are idempotent by `event_id`. (Since 25 December 2026 the console and the stream consumer also show the stored ticket for a repeated event, and the consumer counts only new tickets.)
+- Ticket writes are idempotent by `event_id`. (Since 25 December 2026 the console and the stream consumer show a repeated event's stored ticket and say that it was already stored; the consumer counts only new tickets.)
 - Reviews are append-only; queries expose the latest analyst decision while preserving history.
 - False positives default to corrected class `normal`, with validation against the five supported classes. (Superseded: the console has required an explicit class since 29 November 2026, and the store API and CLI since 5 December 2026.)
 - Added `src/model_store.py` for atomic, versioned `joblib` artifacts.

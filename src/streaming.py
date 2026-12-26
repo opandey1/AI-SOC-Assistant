@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pandas as pd
@@ -19,6 +19,9 @@ import pandas as pd
 from src.agent import drop_old_tracing_variables
 from src.ingest import MODEL_INPUT_COLUMNS
 from src.runtime import AnalysisRuntime, ConnectionAnalysis, analyze_raw_connection, jsonable_record
+
+if TYPE_CHECKING:
+    from src.feedback import StoredTicket
 
 DEFAULT_TOPIC = "soc.connections"
 DEFAULT_BOOTSTRAP_SERVERS = "localhost:19092"
@@ -248,15 +251,19 @@ def process_event_stream(
     runtime: AnalysisRuntime,
     provider: str = "template",
     store: Any | None = None,
-    on_analysis: Callable[[ConnectionEvent, ConnectionAnalysis], None] | None = None,
+    on_analysis: (
+        Callable[[ConnectionEvent, ConnectionAnalysis, StoredTicket | None], None] | None
+    ) = None,
 ) -> StreamSummary:
     """Analyze a stream and persist every generated alert ticket.
 
-    ``on_analysis`` receives the ticket as stored, which a repeated event does not change.
+    ``on_analysis`` receives the analysis with its ticket as stored, and the stored ticket
+    itself, if any: a repeated event keeps its first ticket, whose ``is_new`` is then false.
     """
 
     processed = alerts = stored = 0
     for event in events:
+        ticket = None
         analysis = analyze_raw_connection(
             event.record,
             runtime=runtime,
@@ -277,7 +284,7 @@ def process_event_stream(
                 stored += ticket.is_new
                 analysis = replace(analysis, ticket=ticket.text)
         if on_analysis is not None:
-            on_analysis(event, analysis)
+            on_analysis(event, analysis, ticket)
 
     return StreamSummary(
         processed=processed,
@@ -287,13 +294,20 @@ def process_event_stream(
     )
 
 
-def _print_analysis(event: ConnectionEvent, analysis: ConnectionAnalysis) -> None:
+def _print_analysis(
+    event: ConnectionEvent, analysis: ConnectionAnalysis, stored: StoredTicket | None
+) -> None:
     print(
         f"[{event.observed_at}] {event.event_id} {event.source_ip} -> "
         f"{analysis.predicted_class.upper()} "
         f"(fused confidence {analysis.score.fused_confidence:.1%}, "
         f"reason {analysis.score.alert_reason})"
     )
+    if stored and not stored.is_new:
+        print(
+            f"Already stored as ticket #{stored.id}, so nothing new was stored. The ticket "
+            "below is the stored one; the line above is from this run."
+        )
     if analysis.ticket:
         print(analysis.ticket)
         print()
