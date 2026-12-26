@@ -94,6 +94,8 @@ def test_rendered_text_and_control_boundaries_meet_wcag_aa(console):
     report.boundary("sidebar text input", sidebar.get_by_test_id("stTextInput"))
     report.boundary("sidebar selectbox", sidebar.get_by_test_id("stSelectbox"))
     report.boundary("source IP input", page.locator(".st-key-triage_source_ip"))
+    # Streamlit loads a number input's code on first use. Until then its container is empty.
+    expect(page.get_by_role("spinbutton", name="Test row", exact=True)).to_be_visible()
     report.boundary("test row input", page.locator(".st-key-triage_row"))
     for group in ("sidebar", "main"):
         scope = sidebar if group == "sidebar" else page.get_by_test_id("stMain")

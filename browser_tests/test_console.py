@@ -299,6 +299,10 @@ def test_review_validation_save_and_model_cohort(console):
     save.click()
     expect(page.get_by_text("No ticket selected", exact=True)).to_be_visible()
     select(page, "All", scope=page.locator(".st-key-review_state"))
+    # "No ticket selected" was already there. Wait for this filter's own table: the one before
+    # it has a single row, and a click below that would be lost.
+    expect(page.locator('[class*="st-key-review_queue_table_"][class*="_all_"]')).to_be_visible()
+    settled(page)
     expect(page.get_by_text("No ticket selected", exact=True)).to_be_visible()
     select_ticket(page, index=1)
     expect(page.get_by_role("textbox", name="Analyst", exact=True)).to_have_value("")

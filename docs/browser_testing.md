@@ -823,3 +823,21 @@ the DOS button, at 3.39:1. That is its disabled grey; enabled, it measures 6.03:
   value and the fix passed. With the fix, all 180 measurements were the same on a normal page,
   with that delay, and with the page's processor slowed four times. With DOS's red darkened in
   a copy, the test still failed on that button.
+
+### Two more, found in review - 26 December 2026
+
+Codex's review found two more early steps in the same two tests. Neither had failed a run.
+
+- **The Test row input's border.** Its container is there before the number input's code has
+  arrived, and the contrast test measured the border at once. With that one file 1.5 s late, it
+  failed with "No bordered element in st-key-triage_row". The test now waits for the input.
+- **Row 2 of the "All" queue.** The review test waited for "No ticket selected", which was on
+  screen before "All" was chosen, so the wait proved nothing. With everything the page sends
+  0.4 s late, the previous table, which has one row, was still there at all four widths when the
+  test clicked on row 2. Only Playwright's retries saved it. The test now waits for the "All"
+  table first, as `open_queue` in `test_busy_console.py` does.
+
+Each of the 19 script files behind the page elements these tests use was then held back for
+1.5 s in turn, at 1440 px. Without the fix, only the number input's file made a test fail; with
+it, the same file passes at all four widths. In every passing run, the contrast test took the
+same 180 measurements as on a normal page.
