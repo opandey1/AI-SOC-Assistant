@@ -1,9 +1,9 @@
 # Design: Ticket Records, Event Log and Retention
 
-**Status:** Revised after review. The [decisions](#decisions) are made, but only the four
-small fixes of Phase 0 are built. Each later phase needs the owner's go-ahead and its own
-review.
-**Date:** 25 December 2026, revised 26 December 2026
+**Status:** Revised after two reviews. The [decisions](#decisions) are made, but only the
+four small fixes of Phase 0 are built. Each later phase needs the owner's go-ahead and its
+own review.
+**Date:** 25 December 2026, revised 26 and 27 December 2026
 **Deciders:** repository owner; reviewed under `AGENT-PROTOCOL.md`
 **Covers:** ticket traces (J4), structured application events (F2), and minimisation,
 redaction, integrity and retention (F4), from
@@ -66,8 +66,8 @@ same computer. No real provider, lookup service or LangSmith server was contacte
 
 | Gap | What was checked | Fix (Phase 0) |
 |---|---|---|
-| **LangSmith tracing copies alert data.** If a tracing variable, such as `LANGSMITH_TRACING` or the older `LANGCHAIN_TRACING_V2`, is `true` in the app's environment, perhaps for another project, LangChain uploads every AI run. That includes Ollama runs, which the README says keep the prompt on the configured server. | With either of those two set, the stand-in server received the prompt and the source IP. With `LANGSMITH_TRACING`, no API key was needed for the upload to be sent. With no variable set, or with tracing blocked in code, it received nothing. | The AI runs inside `langsmith.tracing_context(enabled=False)`, which [overrides every such variable](https://docs.langchain.com/langsmith/trace-with-langchain). `langsmith` was already locked through LangChain; importing it means naming it in `requirements.in`. LangChain refuses to run untraced while one of its two oldest variables, `LANGCHAIN_TRACING` and `LANGCHAIN_HANDLER`, is set, so the console and the commands drop both as they start. A program that imports the ticket code keeps its environment, and gets the template until it unsets them. |
-| **Nothing limits the lookups for one ticket.** `create_agent` allows 9,999 steps. | A fake AI that always asked for another lookup had made 300 when the test stopped it. With the fix, it got four and the app used its template. | At most four lookups and six AI requests per ticket. The clients of OpenAI and Anthropic would send a failed request up to twice more, which the limit does not see, so that is off while lookups are on. |
+| **LangSmith tracing copies alert data.** If a tracing variable, such as `LANGSMITH_TRACING` or the older `LANGCHAIN_TRACING_V2`, is `true` in the app's environment, perhaps for another project, LangChain uploads every AI run. That includes Ollama runs, which the README says keep the prompt on the configured server. | With either of those two set, the stand-in server received the prompt and the source IP. With `LANGSMITH_TRACING`, no API key was needed for the upload to be sent. With no variable set, or with tracing blocked in code, it received nothing. | The AI runs inside `langsmith.tracing_context(enabled=False)`, which [overrides every such variable](https://docs.langchain.com/langsmith/trace-with-langchain). `langsmith` was already locked through LangChain; importing it means naming it in `requirements.in`. LangChain refuses to run untraced while one of its two oldest variables, `LANGCHAIN_TRACING` and `LANGCHAIN_HANDLER`, is set, so the commands drop both as they start, and the console at the top of its script. A program that imports the ticket code keeps its environment, and gets the template until it unsets them. |
+| **Nothing limits the lookups for one ticket.** `create_agent` allows 9,999 steps. | A fake AI that always asked for another lookup had made 300 when the test stopped it. With the fix, it got four and the app used its template. With a redirect on every turn, the real clients of all three providers had sent twelve requests for six turns; now the first redirect ends the run. | At most four lookups per ticket, and six turns for the AI. The limit counts turns, so each turn must be one request. OpenAI's and Anthropic's clients would send a failed request up to twice more; that is off while lookups are on. All three would follow a redirect; that is always off. It is off for lookups too, where a redirect had passed the source IP and AbuseIPDB's key to the new address. |
 | **The console answers on every network interface** when started with the README's `streamlit run streamlit_app.py`, and it has no sign-in. Docker is not affected: Compose publishes the port on this computer only. | Read in the installed Streamlit 1.68: with no address set, it listens on `0.0.0.0`. Whether another computer gets through also depends on the firewall, which was not tested. | `address = "127.0.0.1"` in `.streamlit/config.toml`. The address in Compose's own command still wins (checked with `streamlit config show`). |
 | **A repeated event shows text that was not stored.** The store keeps the first ticket for an event, but the console shows and downloads the new one under the stored ticket's number. From the template, only the time differs; an AI draft can differ throughout. | The same dataset row replayed twice in the real console: ticket #1 both times, the second text on screen, the first in the database. | The console and the stream command show the stored text and say so. |
 
@@ -106,7 +106,8 @@ same computer. No real provider, lookup service or LangSmith server was contacte
 - **I5 Listed codes only.** Every value is a code listed in this document, a yes/no, a
   count, a time set by the app, or an ID the app itself gave out. Text from a setting, a
   provider, a library or a person is never copied, however harmless it looks: a model
-  name can be set to an IP address. Whatever is not on a list becomes `unknown`.
+  name can be set to an IP address. Whatever is not on a list becomes `unknown`, or the
+  record is not written. This is [checked at every write](#checking-every-value).
 - **I6 Unknown stays unknown.** A ticket without a record reads "not recorded", never
   "template".
 
@@ -159,39 +160,68 @@ there was no draft. These are the codes `src/agent.py` logs today.
 | Code | When |
 |---|---|
 | `no_key` | The provider's API key is not set |
-| `key_refused` | The provider answered 401 or 403 |
-| `rate_limited` | It answered 429 |
-| `request_refused` | It gave any other 4xx answer, such as for a model it does not have |
-| `server_error` | It gave a 5xx answer |
+| `key_refused` | The answer was 401 or 403 |
+| `rate_limited` | The answer was 429 |
+| `request_refused` | Any other 4xx answer, such as for a model the provider does not have |
+| `server_error` | A 5xx answer |
+| `redirected` | A 3xx answer; the app follows no redirect |
 | `bad_answer` | The app could not read the answer |
 | `timed_out` | No answer came in time |
 | `no_connection` | The connection failed or broke off |
-| `call_limit` | The AI still wanted to go on after its last allowed request |
+| `call_limit` | The AI still wanted to go on after its last allowed turn |
 | `not_installed` | The provider's package is missing |
 | `unknown` | Anything else |
 
 Each code was tried on real errors from the providers' client libraries and LangChain,
 with a stand-in server. A missing key needs its own check: Anthropic's client reports one
-as a failed connection, without sending anything.
+as a failed connection, without sending anything. An answer need not be the provider's: for
+one that did not exist, a proxy's 403 looked like a refused key (tested).
 
 **Lookup result:**
 
-| Code | What happened | Did the query reach the service? |
+| Code | What happened | Was a response received? |
 |---|---|---|
 | `answered` | A usable answer | Yes |
-| `error_status` | An HTTP error, such as 429 | Yes |
+| `error_status` | An HTTP status other than 200, such as 429 or a redirect | Yes |
 | `bad_answer` | An answer the app could not read | Yes |
-| `no_answer` | No connection, a broken one, or a timeout | Not known |
-| `no_key` | The service's API key is not set | No |
-| `bad_input` | Not a valid address or service name | No |
+| `no_answer` | No connection, a broken one, or a timeout | No, or only part of one |
+| `no_key` | The service's API key is not set | No, and nothing was sent |
+| `bad_input` | Not a valid address or service name | No, and nothing was sent |
 | `unknown` | Any other error | Not known |
+
+A response does not show that the service received the query: a proxy or a firewall can
+answer in its place. In a test over plain HTTP with a service that did not exist, the app
+took a proxy's 502 for the service's error, and its empty JSON answer for "no recent CVEs".
 
 **Model.** The three names are the app's defaults. A configured name counts only if it is
 exactly one of them for that provider. Listing another model is a change to the code.
 
-**One place for the lists.** They will be types in the code. The table and the event log
-are each written by one function that takes only those types, so neither can store free
-text. The database itself checks what will not change: `outcome`, the yes/no values, the
+### Checking Every Value
+
+The lists will be types in the code. Python does not enforce types when it runs, so that
+is not enough. Only two functions write, one the tables and one the event log, and both
+check every value each time. The warning about a missing record goes through the same
+checks.
+
+- **A code** must be on its list. What is written is the list's own text, never the
+  caller's. A code that is not listed becomes `unknown` if its list has that value. The
+  names of events and components are codes too.
+- **A yes/no or a count** must really be one, and within its limits: a position from 1 to
+  4, at most four lookups, a duration of at most one day.
+- **An ID** is accepted only inside the type its store returns after a commit, and only
+  the store creates that type. `StoredTicket` is one today; reviews, candidates and model
+  changes need one too. A bare string or number is refused, because its form proves
+  nothing: an API key of 32 hexadecimal digits looks like a candidate ID, and an IP
+  address can be written as a whole number.
+- **A time or a `run_id`** is made by the event log's own code, never passed in as text.
+- **Anything else** means no record, or no event.
+- **A refused value is never turned into text.** It appears in no row, event, warning or
+  error message. The warning gives a code instead.
+
+This was tried on a throwaway version of both writers. Twelve values that must not get
+through were put in each of its fields and passed as each ID. None got through.
+
+The database itself checks what will not change: `outcome`, the yes/no values, the
 positions, and that `reason` and `failure` are filled in exactly when they should be. It
 does not repeat the longer lists, because every new code would then mean changing the
 table in each existing database. SQLite can change a check only from version 3.53 on
@@ -200,14 +230,18 @@ table in each existing database. SQLite can change a check only from version 3.5
 ### What a Record Does Not Prove
 
 - **Where data went.** `provider`, `model` and `configured_server` repeat the settings. A
-  base-address variable or a proxy can send a request elsewhere. In Compose, Ollama runs
-  in its own container, so `configured_server` reads `other`.
-- **That anything was sent.** After `timed_out`, `no_connection` or a lookup's
+  base-address variable, `LANGSMITH_GATEWAY` or a proxy can send a request elsewhere. A
+  redirect cannot, because the app does not follow one. In Compose, Ollama runs in its own
+  container, so `configured_server` reads `other`.
+- **That anything was sent, or arrived.** After `timed_out`, `no_connection` or a lookup's
   `no_answer`, the data may or may not have left. The lookup library raises the same
-  error for "never connected" and "cut off after the query arrived" (tested).
-- **How many requests were made.** With lookups on, there are at most six, each sent
-  once. With lookups off, the AI is asked once per ticket, but the clients of OpenAI and
-  Anthropic may send that request up to three times.
+  error for "never connected" and "cut off after the query arrived" (tested). After a
+  response, something answered, but perhaps not the provider or the service.
+- **How many requests were made.** The record does not count them. What the app allows is
+  fixed. With lookups on, the AI has at most six turns, and each is one HTTP request,
+  because its client neither sends a failed one again nor follows a redirect. With lookups
+  off, it has one turn, for which OpenAI's and Anthropic's clients may send up to three
+  requests. A proxy or gateway may repeat a request without the app seeing it.
 
 ### Never Recorded
 
@@ -236,13 +270,16 @@ table in each existing database. SQLite can change a check only from version 3.5
    exactly as today.
 5. **Then the record, if the ticket is new,** in a second transaction. It creates the two
    tables if they are missing, adds the record and its lookups, and commits all of it or
-   nothing. It waits at most one second for a locked database.
+   nothing. It has to start with its own `BEGIN IMMEDIATE`: Python opens no transaction
+   before `CREATE TABLE`, so without it the new tables would outlive a failure (tested).
+   It waits at most one second for a locked database.
+6. **Then the event, if the log is on,** whether or not there is a record.
 
 | What goes wrong | What is left |
 |---|---|
 | The ticket cannot be saved | The error is raised as today. No ticket, no record and no "saved" event |
-| The record cannot be built, written or committed, or its tables cannot be made | The ticket, with the same text, and no record. One warning gives the ticket's number and a code |
-| The app is stopped between the two | The ticket, and no record |
+| The record cannot be built, written or committed, or its tables cannot be made | The ticket, with the same text, and no record. One warning gives the ticket's number and one of the `failure` codes used [outside the AI](#the-event-log). The event says that the record is missing |
+| The app is stopped between the two | The ticket, and no record, warning or event |
 
 A missing record is never added later: what happened in that run is gone, and a repeat of
 the event is a different run.
@@ -307,17 +344,18 @@ plus:
 | Event | Fields |
 |---|---|
 | `scoring_finished` | `connections`, `alerts`, `duration_ms`. One per request or replay, not one per connection. A stream consumer writes one at each day change and when it stops |
-| `ticket_stored` | `ticket_id`; `outcome`, `provider`, `model`, `reason`, `failure`, `lookups` (how many), `duration_ms` of the AI run |
+| `ticket_stored` | `ticket_id` and `record`. Only if `record` is `saved`: `outcome`, `provider`, `model`, `reason`, `failure`, `lookups` (how many) and `duration_ms` of the AI run |
 | `ticket_repeated` | `ticket_id` of the stored ticket, and nothing about the new run |
 | `triage_failed` | `stage`, `failure` |
 | `review_stored` | `ticket_id`, `review_id`, `disposition` |
 | `review_failed` | `failure` |
 | `retraining_finished` | `result`; `reason` if it failed; `candidate_id` if one was saved; `duration_ms` |
-| `model_changed` | `action`, `candidate_id` |
+| `model_changed` | `action`, `target_id`: the model it made active, or `null` if a rollback left none |
 | `model_change_refused` | `action`, `reason` |
 
 | Code | Values |
 |---|---|
+| `record` | `saved`, or `missing` if the ticket was stored without one |
 | `stage` | `input`, `runtime`, `inference`, `storage`, as the console logs today |
 | `failure`, outside the AI | `bad_value`, `file`, `database`, `unknown` |
 | `disposition` | `confirmed_attack`, `false_positive`, `needs_investigation` |
@@ -326,13 +364,19 @@ plus:
 | `reason`, for retraining and model changes | `registry_not_initialized`, `reviews_changed`, `dataset_changed`, `active_model_changed`, `stale_selection`, `stale_candidate_reference`, `unknown` |
 
 - **I3 and I5 apply.** Each event is a fixed type with fixed fields, not a free-form log
-  call.
+  call, and [every value is checked](#checking-every-value).
 - **Only what has happened.** An event is written after the change it reports is
   committed.
+- **A missing record is not guessed at.** `ticket_stored` then gives only the ticket's
+  number and `missing`. It does not say who wrote the text, and never says `template`.
 - **An ID comes from the store that gave it out,** never from what was typed. Ticket and
   review numbers are the ones the database returned. Candidate IDs, which are random, are
   read from the registry's own record. A failed action has no ID: what failed may be a
   mistyped one.
+- **A model change reports what that action committed:** the new model in its own row of
+  the registry's `actions` table. `promote` and `rollback` return something else, the state
+  they read after the commit, which can already be another program's change (tested). A
+  rollback leaves no active model if there was none before the first promotion.
 - **A line that cannot be written stops nothing.** The error is caught, reported once per
   process in the normal log, and that event is lost.
 - **It does not pass through Python's root logger.** At DEBUG level, the HTTP library
@@ -436,9 +480,12 @@ the whole `state` folder.
   `user@example.test`, a made-up key) go in wherever outside text can enter: the provider,
   model and server settings; the prompt, draft and lookup answers; the model name a
   provider reports; error names and messages; analyst names and notes; and IDs typed on
-  the command line. None may appear in a record, an event or a warning about either.
+  the command line. The same markers, and an IP address written as a number, also go
+  straight to both writers and the warning, in every field and as every ID. None may
+  appear in a record, an event, a warning or an error message.
 - **Failures:** each row of the table in [Writing It](#writing-it) leaves the ticket and
-  its text as described, and reports nothing as saved that was not.
+  its text as described, and reports nothing as saved that was not. A failure right after
+  the tables are made leaves no table behind.
 - **Repeats:** the same event run twice with different authors keeps the first text and
   record. A ticket from before the change, or one whose record failed, stays "not
   recorded". Two processes given the same event leave one ticket and one record.
@@ -449,18 +496,19 @@ the whole `state` folder.
 - **Review screens:** Triage, the review queue and the download are the same with and
   without records.
 - **Phase 0:** no upload with any tracing variable set, and an importing program's
-  environment left alone; the lookup and AI-request limits, also when a request fails;
-  the console's address in a local run and in Compose; the stored text shown and named for
-  a repeated event.
-- **Event log:** off by default; two processes at once; a day change in a running
-  process, also with no events; deletion touches only its own files and copes with one in
-  use; a folder that cannot be written and a full disk stop nothing.
+  environment left alone; the lookup and AI-request limits, also when a request fails or
+  is redirected, counted where the requests arrive; the console's address in a local run
+  and in Compose; the stored text shown and named for a repeated event.
+- **Event log:** off by default; a ticket whose record failed; a rollback that leaves no
+  active model; another program's change right after a promotion; two processes at once; a
+  day change in a running process, also with no events; deletion touches only its own files
+  and copes with one in use; a folder that cannot be written and a full disk stop nothing.
 
 ## Rollout
 
 Each phase is its own branch and review.
 
-0. **Four small fixes.** No new data. Built on 25 and 26 December on
+0. **Four small fixes.** No new data. Built from 25 to 27 December on
    `claude/alert-data-gaps`.
 1. **Recording,** with the command-line counts. Nothing changes on screen.
 2. **The audit view.** Its own design and review come first, before anything is drawn in
@@ -475,7 +523,8 @@ The owner decided D1 on 25 December 2026, and D2 to D7 on 26 December after the 
 - **D1 The Phase 0 fixes.** All four. They have costs: this app can no longer be traced
   with LangSmith without a code change; opening the console from another device needs an
   explicit `--server.address`; and with lookups on, one failed AI request is enough to get
-  the template.
+  the template. Since 27 December, an AI server must also be configured by its final
+  address, because a redirect counts as a failure.
 - **D2 The fields.** Only the coded ones above. The app matches models and failures to its
   own lists and keeps no name a provider reports. The cost: a model that is not listed
   reads `unknown`, and a provider that points a name at a newer model goes unnoticed.
