@@ -1,8 +1,17 @@
 """Tests for safe deterministic and LLM-backed ticket generation."""
 
+import contextlib
+import importlib
+import io
+import json
 import logging
+import os
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import count
+from threading import Thread
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -10,6 +19,7 @@ from src.agent import (
     SYSTEM_PROMPT,
     _ticket_rejection_reason,
     build_agent,
+    drop_old_tracing_variables,
     generate_incident_ticket,
     lookup_cve,
     lookup_ip_reputation,
@@ -91,7 +101,7 @@ def test_build_agent_passes_the_system_prompt_to_create_agent(monkeypatch):
     expected_agent = object()
 
     monkeypatch.delenv("SOC_ENABLE_THREAT_INTEL", raising=False)
-    monkeypatch.setattr("src.agent.initialize_llm", lambda provider: fake_llm)
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider, **_: fake_llm)
 
     def fake_create_agent(llm, tools, **kwargs):
         calls.update(llm=llm, tools=tools, kwargs=kwargs)
@@ -102,7 +112,11 @@ def test_build_agent_passes_the_system_prompt_to_create_agent(monkeypatch):
     assert build_agent("ollama") is expected_agent
     # ``create_agent`` (langchain 1.x) replaced LangGraph's deprecated
     # ``create_react_agent``; it takes the system prompt as ``system_prompt``.
-    assert calls == {"llm": fake_llm, "tools": [], "kwargs": {"system_prompt": SYSTEM_PROMPT}}
+    assert calls == {
+        "llm": fake_llm,
+        "tools": [],
+        "kwargs": {"system_prompt": SYSTEM_PROMPT, "middleware": []},
+    }
 
 
 def test_pinned_langgraph_runs_a_real_empty_tool_graph_without_network(monkeypatch, caplog):
@@ -131,7 +145,7 @@ def test_pinned_langgraph_runs_a_real_empty_tool_graph_without_network(monkeypat
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content="unused"))])
 
     monkeypatch.delenv("SOC_ENABLE_THREAT_INTEL", raising=False)
-    monkeypatch.setattr("src.agent.initialize_llm", lambda provider: NoNetworkChatModel())
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider, **_: NoNetworkChatModel())
 
     graph = build_agent("ollama")
     when = "2026-12-06T09:00:00+00:00"
@@ -158,7 +172,7 @@ def test_pinned_langgraph_runs_a_real_empty_tool_graph_without_network(monkeypat
 def test_build_agent_only_enables_threat_intelligence_by_explicit_opt_in(monkeypatch):
     calls = {}
     monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", "true")
-    monkeypatch.setattr("src.agent.initialize_llm", lambda provider: object())
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider, **_: object())
 
     def fake_create_agent(llm, tools, **kwargs):
         calls["tools"] = tools
@@ -168,6 +182,317 @@ def test_build_agent_only_enables_threat_intelligence_by_explicit_opt_in(monkeyp
     build_agent("ollama")
 
     assert {tool.name for tool in calls["tools"]} == {"lookup_ip_reputation", "lookup_cve"}
+
+
+WHEN = "2026-12-25T09:00:00+00:00"
+TEMPLATE_TICKET = render_template_ticket(SAMPLE_BUNDLE, src_ip="192.168.1.47", timestamp=WHEN)
+# Section 1 is the AI's own words, so this draft is accepted and differs from the template.
+AI_TICKET = TEMPLATE_TICKET.replace("Summary**\n", "Summary**\nWritten by the test model. ", 1)
+
+
+@pytest.fixture
+def lookups(monkeypatch):
+    """Threat lookups on, with stand-ins that contact nothing. Lists the ones that ran."""
+
+    made = []
+
+    def lookup_ip_reputation(ip_address: str) -> str:
+        """Check an address."""
+        made.append(ip_address)
+        return "Abuse Score: 0/100"
+
+    def lookup_cve(service_name: str) -> str:
+        """Search for CVEs."""
+        made.append(service_name)
+        return "No recent CVEs"
+
+    monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", "true")
+    monkeypatch.setattr("src.agent.lookup_ip_reputation", lookup_ip_reputation)
+    monkeypatch.setattr("src.agent.lookup_cve", lookup_cve)
+    return made
+
+
+def _asks_for(*lookups):
+    """A model reply that asks for these lookups: an address or a service name each."""
+
+    from langchain_core.messages import AIMessage
+
+    calls = [
+        (
+            {"name": "lookup_ip_reputation", "args": {"ip_address": value}}
+            if value[0].isdigit()
+            else {"name": "lookup_cve", "args": {"service_name": value}}
+        )
+        for value in lookups
+    ]
+    return AIMessage(content="", tool_calls=[call | {"id": str(uuid4())} for call in calls])
+
+
+def _ticket_from(monkeypatch, replies, on_request=lambda run_manager: None):
+    """Generate one ticket with the real agent graph and a model that gives these replies.
+
+    Returns the ticket and how many times the model was asked.
+    """
+
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    requests = []
+
+    class ScriptedModel(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            requests.append(on_request(run_manager))
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    model = ScriptedModel(messages=iter(replies))
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider, **_: model)
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider="ollama", timestamp=WHEN
+    )
+    return ticket, len(requests)
+
+
+def test_a_model_that_keeps_asking_gets_four_lookups_and_the_template(monkeypatch, lookups, caplog):
+    endless = (_asks_for("192.0.2.1") for _ in count())
+    with caplog.at_level(logging.WARNING, logger="src.agent"):
+        assert _ticket_from(monkeypatch, endless) == (TEMPLATE_TICKET, 6)
+    assert len(lookups) == 4
+    assert "reason=provider_error detail=ModelCallLimitExceededError" in caplog.text
+
+
+def test_lookups_of_both_kinds_share_one_limit_and_the_draft_is_kept(monkeypatch, lookups):
+    """Ten in one message: four run, the rest are refused, and the model can still answer."""
+
+    together = [_asks_for(*["192.0.2.1", "http"] * 5), AI_TICKET]
+    assert _ticket_from(monkeypatch, together) == (AI_TICKET, 2)
+    assert sorted(lookups) == ["192.0.2.1"] * 2 + ["http"] * 2
+
+    # The next ticket gets its own four, here one at a time with a refused fifth.
+    lookups.clear()
+    one_by_one = [*(_asks_for("http") for _ in range(5)), AI_TICKET]
+    assert _ticket_from(monkeypatch, one_by_one) == (AI_TICKET, 6)
+    assert lookups == ["http"] * 4
+
+
+def _ai_reply(ticket):
+    """A reply that all three AI clients can read: each uses its own fields.
+
+    Without a ticket, it asks for a lookup.
+    """
+
+    call_id, lookup = str(uuid4()), {"service_name": "http"}
+    function = {"name": "lookup_cve", "arguments": json.dumps(lookup)}
+    openai = {"role": "assistant", "content": ticket}
+    ollama = {"role": "assistant", "content": ticket or ""}
+    if ticket is None:
+        openai["tool_calls"] = [{"id": call_id, "type": "function", "function": function}]
+        ollama["tool_calls"] = [{"function": function | {"arguments": lookup}}]
+        block = {"type": "tool_use", "id": call_id, "name": "lookup_cve", "input": lookup}
+    else:
+        block = {"type": "text", "text": ticket}
+    return {
+        "choices": [{"index": 0, "finish_reason": "stop", "message": openai}],
+        "type": "message",
+        "role": "assistant",
+        "model": "test-model",
+        "content": [block],
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+        "message": ollama,
+        "done": True,
+        "done_reason": "stop",
+    }
+
+
+@pytest.fixture
+def ai_server(monkeypatch):
+    """A stand-in for OpenAI, Anthropic and Ollama on this computer, used by their real clients.
+
+    Returns the replies to give, each an HTTP status, a ticket or None, and the requests it got.
+    When the replies run out it asks for a lookup every time. A redirect leads back to it.
+    """
+
+    replies, requests = [], []
+
+    class Server(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            requests.append(self.path)
+            reply = replies.pop(0) if replies else None
+            failed = isinstance(reply, int)
+            body = json.dumps({} if failed else _ai_reply(reply)).encode()
+            self.send_response(reply if failed else 200)
+            if failed and reply < 400:
+                self.send_header("Location", "/elsewhere")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Retry-After-Ms", "1")  # so that a retry does not slow the test
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("OPENAI_API_BASE", f"{address}/v1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_URL", address)
+    monkeypatch.setenv("OLLAMA_BASE_URL", address)
+    yield replies, requests
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "ollama"])
+@pytest.mark.parametrize(
+    ("threat_lookups", "answers", "expected_requests"),
+    [
+        ("true", [], 6),
+        # With lookups, a failed request ends the run. A retry would be a seventh request.
+        ("true", [429], 1),
+        ("true", [None, 500, AI_TICKET], 2),
+        # So does a redirect. Following one on each turn would send twelve.
+        ("true", [307, None] * 6, 1),
+        ("true", [None, 308, AI_TICKET], 2),
+        # Without lookups there is one turn, and a redirect ends that too.
+        ("false", [307, AI_TICKET], 1),
+        ("false", [308, AI_TICKET], 1),
+    ],
+)
+def test_one_ticket_sends_an_ai_server_at_most_six_requests(
+    monkeypatch, lookups, ai_server, provider, threat_lookups, answers, expected_requests
+):
+    """Counted where they arrive: LangChain's limits see neither a retry nor a redirect."""
+
+    monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", threat_lookups)
+    replies, requests = ai_server
+    replies += answers
+
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
+    )
+
+    assert (ticket, len(requests)) == (TEMPLATE_TICKET, expected_requests)
+    assert "/elsewhere" not in requests
+    assert len(lookups) <= 4
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize(
+    ("answers", "expected_ticket"),
+    [([429, 500, AI_TICKET], AI_TICKET), ([429] * 4, TEMPLATE_TICKET)],
+)
+def test_without_lookups_a_cloud_client_sends_a_failed_request_twice_more(
+    monkeypatch, ai_server, provider, answers, expected_ticket
+):
+    monkeypatch.delenv("SOC_ENABLE_THREAT_INTEL", raising=False)
+    replies, requests = ai_server
+    replies += answers
+
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
+    )
+
+    assert (ticket, len(requests)) == (expected_ticket, 3)
+
+
+@pytest.mark.parametrize("status", [302, 307])
+@pytest.mark.parametrize(
+    ("lookup", "value"), [(lookup_ip_reputation, "192.0.2.1"), (lookup_cve, "http")]
+)
+def test_a_redirected_lookup_is_a_failed_one(monkeypatch, status, lookup, value):
+    """Following it would send the address, and AbuseIPDB's key, wherever it points."""
+
+    from requests import Response
+
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        sent.append(request.url)
+        response = Response()
+        response.status_code, response.request, response.url = status, request, request.url
+        response.headers["Location"] = "https://elsewhere.example/"
+        response.raw = io.BytesIO(b"{}")
+        return response
+
+    monkeypatch.setenv("ABUSEIPDB_API_KEY", "test-only")
+    monkeypatch.setattr("requests.adapters.HTTPAdapter.send", send)
+
+    assert lookup(value).endswith(f"Unexpected status {status}")
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("prefix", ["LANGSMITH", "LANGCHAIN"])
+@pytest.mark.parametrize("name", ["TRACING", "TRACING_V2"])
+def test_a_tracing_variable_never_uploads_a_ticket_run(monkeypatch, lookups, prefix, name):
+    """LangChain attaches an uploading tracer to every run while one of these is "true"."""
+
+    from langsmith.utils import get_env_var, tracing_is_enabled
+
+    monkeypatch.setenv(f"{prefix}_{name}", "true")
+    monkeypatch.setenv("LANGCHAIN_HANDLER", "langchain")
+    # A closed port on this computer, so that a failure here contacts nobody.
+    monkeypatch.setenv("LANGSMITH_ENDPOINT", "http://127.0.0.1:9")
+    seen = []
+
+    def lookup_cve(service_name: str) -> str:
+        """Search for CVEs."""
+        seen.append(("lookup", tracing_is_enabled(), []))  # LangGraph runs it in a thread
+        return "No recent CVEs"
+
+    def on_request(run_manager):
+        tracers = [handler for handler in run_manager.handlers if "Tracer" in str(type(handler))]
+        seen.append(("model", tracing_is_enabled(), tracers))
+
+    monkeypatch.setattr("src.agent.lookup_cve", lookup_cve)
+    get_env_var.cache_clear()  # LangSmith remembers what it read
+    try:
+        assert tracing_is_enabled(), "the variable has no effect, so this test shows nothing"
+        drop_old_tracing_variables()  # as the console and the commands do when they start
+        ticket, _ = _ticket_from(monkeypatch, [_asks_for("http"), AI_TICKET], on_request)
+    finally:
+        get_env_var.cache_clear()
+
+    assert ticket == AI_TICKET
+    assert seen == [("model", False, []), ("lookup", False, []), ("model", False, [])]
+
+
+@pytest.mark.parametrize("variable", ["LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"])
+def test_a_program_that_imports_the_agent_keeps_its_environment(monkeypatch, variable):
+    """LangChain refuses to run untraced while either is set, so the model is never asked."""
+
+    monkeypatch.setenv(variable, "langchain")
+    before = dict(os.environ)
+    assert _ticket_from(monkeypatch, [AI_TICKET]) == (TEMPLATE_TICKET, 0)
+    assert dict(os.environ) == before
+
+
+@pytest.mark.parametrize(
+    ("command", "worker", "arguments"),
+    [("src.pipeline", "run_pipeline", []), ("src.streaming", "run", ["replay"])],
+)
+def test_each_command_drops_the_old_variables_before_it_starts_work(
+    monkeypatch, command, worker, arguments
+):
+    program = importlib.import_module(command)
+    set_at_work = []
+
+    def work(args):
+        set_at_work.extend({"LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"} & set(os.environ))
+        raise KeyboardInterrupt  # nothing more to see
+
+    monkeypatch.setenv("LANGCHAIN_TRACING", "true")
+    monkeypatch.setenv("LANGCHAIN_HANDLER", "langchain")
+    monkeypatch.setattr("sys.argv", [command, *arguments])
+    monkeypatch.setattr(program, worker, work)
+    with contextlib.suppress(KeyboardInterrupt):
+        program.main()
+    assert set_at_work == []
 
 
 def test_source_ip_is_validated_before_spl_or_llm_invocation():
@@ -577,6 +902,8 @@ def test_ip_lookup_rejects_invalid_input_without_network(monkeypatch):
 
 def test_external_api_malformed_json_is_handled(monkeypatch):
     class MalformedResponse:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
@@ -593,6 +920,8 @@ def test_nvd_lookup_uses_recent_window_and_sorts_newest_first(monkeypatch):
     captured = {}
 
     class NvdResponse:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
@@ -616,7 +945,7 @@ def test_nvd_lookup_uses_recent_window_and_sorts_newest_first(monkeypatch):
                 ]
             }
 
-    def fake_get(url, *, params, timeout):
+    def fake_get(url, *, params, timeout, allow_redirects):
         captured.update(params)
         return NvdResponse()
 

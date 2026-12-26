@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import tomllib
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -43,7 +44,7 @@ from streamlit.testing.v1 import AppTest
 
 from src import queue_health, ui
 from src.ingest import MODEL_INPUT_COLUMNS, NSL_KDD_COLUMNS, DatasetPaths, resolve_dataset_paths
-from src.feedback import CORRECTABLE_CLASSES, FeedbackStore, TicketRecord
+from src.feedback import CORRECTABLE_CLASSES, FeedbackStore, StoredTicket, TicketRecord
 from src.feedback_policy import build_cohort
 from src.governance_errors import GovernanceError, GovernanceReason
 from src.retrain import RetrainingReport
@@ -186,7 +187,9 @@ def triage_runtime(app_workspace, isolated_review_store, monkeypatch):
     monkeypatch.setattr("src.ingest.resolve_dataset_paths", lambda **kwargs: paths)
     monkeypatch.setattr("src.runtime.build_runtime", build)
     monkeypatch.setattr("src.runtime.analyze_raw_connection", scorer)
-    isolated_review_store.log_analysis.return_value = 42
+    isolated_review_store.log_analysis.side_effect = lambda analysis, **event: StoredTicket(
+        42, analysis.ticket, is_new=True
+    )
     return SimpleNamespace(
         build=build, scorer=scorer, store=isolated_review_store, paths=paths, frame=frame
     )
@@ -236,7 +239,7 @@ def test_triage_single_connection_renders_clear_and_alert(
     assert not app.error
     if alert:
         triage_runtime.store.log_analysis.assert_called_once()
-        assert "STORED AS TICKET #42" in _html(app)
+        assert ">STORED AS TICKET #42<" in _html(app)
         (download,) = app.get("download_button")
         assert download.proto.ignore_rerun
     else:
@@ -462,6 +465,46 @@ def test_partial_replay_retains_only_completed_events(triage_runtime):
     assert app.error and app.warning
 
 
+def test_a_repeated_event_shows_and_downloads_its_stored_ticket(
+    triage_runtime, app_workspace, monkeypatch
+):
+    """Replayed rows keep their event IDs, and the store keeps an event's first ticket."""
+
+    store = FeedbackStore(app_workspace / "reviews.db")
+    monkeypatch.setattr("src.feedback.FeedbackStore", lambda _path: store)
+    analyze, drafts = triage_runtime.scorer.side_effect, iter(["First draft", "Second draft"])
+    triage_runtime.scorer.side_effect = lambda record, **kwargs: replace(
+        analyze(record, **kwargs), ticket=next(drafts)
+    )
+    download = Mock(wraps=st.download_button)
+    monkeypatch.setattr(st, "download_button", download)
+    app = _run()
+    app.segmented_control(key="triage_input").set_value("Live replay").run()
+    app.number_input(key="triage_replay_start").set_value(1)
+    app.number_input(key="triage_replay_count").set_value(1)
+    app.number_input(key="triage_replay_delay").set_value(0.0)
+
+    for label, repeated in (("STORED AS TICKET #1", False), ("ALREADY STORED AS TICKET #1", True)):
+        _submit_triage(app)
+        assert f">{label}<" in _html(app)
+        note = [text.value for text in app.caption if "nothing new was stored" in text.value]
+        assert bool(note) == repeated
+        shown = [text.value for text in app.markdown if "draft" in text.value]
+        stored = [ticket.ticket_text for ticket in store.list_tickets()]
+        assert shown == stored == [download.call_args.kwargs["data"]] == ["First draft"]
+        assert download.call_args.kwargs["file_name"] == "incident_ticket_1.md"
+    assert triage_runtime.scorer.call_count == 2
+
+
+def test_the_console_answers_only_on_this_computer_by_default():
+    """It has no sign-in. In Docker, Compose's own address must win for its port to work."""
+
+    config = tomllib.loads((PROJECT_ROOT / ".streamlit/config.toml").read_text("utf-8"))
+    assert config["server"]["address"] == "127.0.0.1"
+    compose = (PROJECT_ROOT / "docker-compose.yml").read_text("utf-8")
+    assert '"--server.address=0.0.0.0"' in compose and '"127.0.0.1:8501:8501"' in compose
+
+
 def test_database_change_clears_result_and_replay_feed(triage_runtime):
     app = _submit_triage(_run())
     app.sidebar.text_input[0].set_value("other-synthetic.db").run()
@@ -512,10 +555,14 @@ def test_empty_test_dataset_halts_before_runtime_load(triage_runtime):
     triage_runtime.build.assert_not_called()
 
 
-def test_app_starts_without_raising(app_workspace):
+def test_app_starts_without_raising(app_workspace, monkeypatch):
+    monkeypatch.setenv("LANGCHAIN_TRACING", "true")
+    monkeypatch.setenv("LANGCHAIN_HANDLER", "langchain")
     app = _run()
     _assert_clean(app, "initial render")
     assert app.header[0].value == "Connection triage"
+    # Either one would make LangChain refuse to write every AI ticket.
+    assert not {"LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"} & set(os.environ)
 
 
 @pytest.mark.parametrize("workspace", WORKSPACES)

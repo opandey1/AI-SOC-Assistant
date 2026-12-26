@@ -36,7 +36,8 @@ bringing that suite to **23 cases** (20 console and three readiness-only).
    real Markdown download and submitted-JSON retention across modes.
 2. **Replay:** three-event feed, exactly two alert tickets and a last NORMAL result,
    retained table across modes, then an end-of-file run processing one of five requested
-   events without adding a NORMAL ticket.
+   events without adding a NORMAL ticket. Since 25 December 2026 it also replays one alert
+   again: the page and the download show the ticket already stored, and none is added.
 3. **Review / cohort:** empty queue, two real synthetic alert tickets, explicit
    disposition, missing-class and blank-analyst rejections, keyboard correction
    selection, false-positive save, cleared selection, another ticket's empty draft,

@@ -150,9 +150,9 @@ python -m pip install uv==0.13.14
 python -m uv pip compile requirements.in --universal --python-version 3.11 \
   --output-file requirements.txt
 
-# to move a package that requirements.in doesn't list, here langsmith
+# to move a package that requirements.in doesn't list, here httpx
 python -m uv pip compile requirements.in --universal --python-version 3.11 \
-  --output-file requirements.txt --upgrade-package langsmith
+  --output-file requirements.txt --upgrade-package httpx
 
 # after changing a tool pin, and after any change to requirements.txt
 python -m uv pip compile requirements-dev.in --universal --python-version 3.11 \

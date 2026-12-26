@@ -7,6 +7,7 @@ from threading import Event, Lock
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 if TYPE_CHECKING:
+    from src.feedback import StoredTicket
     from src.runtime import ConnectionAnalysis
     from src.streaming import ConnectionEvent
 
@@ -34,7 +35,7 @@ class Triage(Request):
     mode: str
     requested: int
     analysis: ConnectionAnalysis | None = None
-    ticket_id: int | None = None
+    ticket: StoredTicket | None = None
     event: dict | None = None
     rows: list[dict] = field(default_factory=list)
     complete: bool = False
@@ -49,11 +50,11 @@ class Triage(Request):
         self,
         event: ConnectionEvent,
         analysis: ConnectionAnalysis,
-        ticket_id: int | None,
+        ticket: StoredTicket | None,
         available: int,
     ) -> None:
         """Publish before the next Streamlit call, even if that call ends the run."""
-        self.analysis, self.ticket_id = analysis, ticket_id
+        self.analysis, self.ticket = analysis, ticket
         self.event = {
             "id": event.event_id,
             "source": event.source,

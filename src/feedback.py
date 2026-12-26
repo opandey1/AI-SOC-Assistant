@@ -53,6 +53,15 @@ class TicketRecord:
 
 
 @dataclass(frozen=True)
+class StoredTicket:
+    """The ticket on file for an event. A repeated event keeps its first ticket."""
+
+    id: int
+    text: str
+    is_new: bool
+
+
+@dataclass(frozen=True)
 class FeedbackExample:
     """A reviewed raw record and its analyst-corrected target."""
 
@@ -142,8 +151,11 @@ class FeedbackStore:
         event_id: str,
         source: str,
         observed_at: str | None = None,
-    ) -> int:
-        """Persist one generated alert ticket, idempotently by event ID."""
+    ) -> StoredTicket:
+        """Persist one generated alert ticket, idempotently by event ID.
+
+        Show the returned text, not the analysis's: for a repeated event they can differ.
+        """
 
         if not analysis.ticket or not analysis.score.fused_anomaly:
             raise ValueError("Only analyses with generated alert tickets can be stored.")
@@ -165,7 +177,7 @@ class FeedbackStore:
             analysis.model_version,
         )
         with self._connect() as connection:
-            connection.execute(
+            inserted = connection.execute(
                 """
                 INSERT INTO tickets (
                     event_id, observed_at, created_at, source, source_ip,
@@ -178,12 +190,12 @@ class FeedbackStore:
                 values,
             )
             row = connection.execute(
-                "SELECT id FROM tickets WHERE event_id = ?",
+                "SELECT id, ticket_text FROM tickets WHERE event_id = ?",
                 (str(event_id),),
             ).fetchone()
         if row is None:
             raise RuntimeError("Ticket insert did not return a stored row.")
-        return int(row["id"])
+        return StoredTicket(int(row["id"]), row["ticket_text"], inserted.rowcount == 1)
 
     def record_review(
         self,

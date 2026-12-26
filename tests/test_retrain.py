@@ -95,7 +95,7 @@ class TrainingWorkspace:
         )
         return self.store.log_analysis(
             analysis, event_id=f"fixture-{family}-{index}", source="retrain-test"
-        )
+        ).id
 
     def review(self, ticket_id, corrected_class="normal", disposition="false_positive"):
         return self.store.record_review(

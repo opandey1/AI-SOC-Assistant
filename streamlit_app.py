@@ -27,9 +27,9 @@ if ENVIRONMENT_PROBLEM:
 import pandas as pd
 
 from src import ui
-from src.agent import normalize_source_ip
+from src.agent import drop_old_tracing_variables, normalize_source_ip
 from src.console_operation import Operation, OperationContext, Request, Training, Triage
-from src.feedback import CORRECTABLE_CLASSES, REVIEW_DISPOSITIONS, FeedbackStore
+from src.feedback import CORRECTABLE_CLASSES, REVIEW_DISPOSITIONS, FeedbackStore, StoredTicket
 from src.governance_errors import GovernanceError, GovernanceReason
 from src.ingest import MODEL_INPUT_COLUMNS, NSL_KDD_COLUMNS, load_nsl_kdd, resolve_dataset_paths
 from src.model_store import MODEL_ARTIFACT_FORMAT, load_model_artifact, runtime_from_artifact
@@ -58,6 +58,8 @@ DEFAULT_MODEL = PROJECT_ROOT / "models" / "soc_model.joblib"
 REGISTRY_ROOT = Path(os.environ.get("SOC_MODEL_REGISTRY", PROJECT_ROOT / "models" / "registry"))
 LOGGER = logging.getLogger(__name__)
 WORKSPACES = ("Triage", "Review queue", "Model")
+
+drop_old_tracing_variables()  # this server process is the console's own
 
 GOVERNANCE_ERROR_MESSAGES = {
     GovernanceReason.REGISTRY_NOT_INITIALIZED: "No candidate registry exists yet. Train a candidate first.",
@@ -173,7 +175,7 @@ def persist_alert(
     store: FeedbackStore,
     event: ConnectionEvent,
     analysis: ConnectionAnalysis,
-) -> int | None:
+) -> StoredTicket | None:
     if not analysis.ticket:
         return None
     return store.log_analysis(
@@ -184,7 +186,7 @@ def persist_alert(
     )
 
 
-def show_analysis(analysis: ConnectionAnalysis, ticket_id: int | None) -> None:
+def show_analysis(analysis: ConnectionAnalysis, ticket: StoredTicket | None) -> None:
     score = analysis.score
     rf_class = str(analysis.evidence.get("rf_predicted_class", analysis.predicted_class))
     st.html(
@@ -229,14 +231,19 @@ def show_analysis(analysis: ConnectionAnalysis, ticket_id: int | None) -> None:
 
     with ticket_col:
         st.html(ui.panel_header("Incident ticket"))
-        if analysis.ticket:
-            if ticket_id is not None:
-                st.html(ui.pill(f"STORED AS TICKET #{ticket_id}", ui.TOKENS["accent"], dot=False))
-            st.markdown(analysis.ticket)
+        if ticket:
+            stored = "STORED AS TICKET" if ticket.is_new else "ALREADY STORED AS TICKET"
+            st.html(ui.pill(f"{stored} #{ticket.id}", ui.TOKENS["accent"], dot=False))
+            if not ticket.is_new:
+                st.caption(
+                    "This event already had a ticket, so nothing new was stored. The ticket "
+                    "below is the stored one; the verdict and evidence are from this run."
+                )
+            st.markdown(ticket.text)
             st.download_button(
                 "Download ticket",
-                data=analysis.ticket,
-                file_name=f"incident_ticket_{ticket_id or 'draft'}.md",
+                data=ticket.text,
+                file_name=f"incident_ticket_{ticket.id}.md",
                 mime="text/markdown",
                 on_click="ignore",
                 icon=":material/download:",
@@ -287,7 +294,7 @@ def show_triage_result(result: Triage | None) -> None:
         st.caption(
             f"Last scored event: {event_info['id']} | {event_info['source']} | {event_info['source_ip']} | model {event_info['model']}"
         )
-        show_analysis(result.analysis, result.ticket_id)
+        show_analysis(result.analysis, result.ticket)
     else:
         st.html(
             ui.empty_state(
@@ -571,7 +578,7 @@ training_busy = training is not None and not training.done.is_set()
 result = triage if triage and not triage_busy and not triage.discarded else None
 st.session_state.triage_database = result_database
 st.session_state.last_analysis = result.analysis if result else None
-st.session_state.last_ticket_id = result.ticket_id if result else None
+st.session_state.last_ticket_id = result.ticket.id if result and result.ticket else None
 st.session_state.last_event = result.event if result else None
 st.session_state.replay_rows = result.rows if result else []
 
@@ -778,8 +785,8 @@ if view == "Triage":
                         provider=provider,
                     )
                     stage = "storage"
-                    ticket_id = persist_alert(store, event, analysis)
-                    request.record(event, analysis, ticket_id, available)
+                    ticket = persist_alert(store, event, analysis)
+                    request.record(event, analysis, ticket, available)
                     if progress is not None:
                         progress.progress(
                             len(request.rows) / available,

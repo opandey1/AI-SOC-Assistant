@@ -327,8 +327,19 @@ the image checks.
 - **OpenAI and Anthropic** (`--provider openai` or `--provider anthropic`) send the prompt,
   including the connection evidence, to the external API; configure their keys only where that
   is permitted for the telemetry.
+- **LangSmith tracing** is switched off in code for every provider, so a tracing variable set for
+  another project cannot upload the prompt. `LANGSMITH_GATEWAY` is not a tracing variable: where
+  it is set, LangChain still sends OpenAI and Anthropic prompts through LangSmith's gateway.
 - **Threat intelligence** is off for every provider. `SOC_ENABLE_THREAT_INTEL=true` allows
-  AbuseIPDB (`ABUSEIPDB_API_KEY`) and NVD lookups, which can disclose the source IP or service.
+  AbuseIPDB (`ABUSEIPDB_API_KEY`) and NVD lookups, at most four per ticket, which can disclose
+  the source IP or service. The AI then gets at most six turns per ticket, and each turn is one
+  HTTP request: a failed one is not sent again, and that ticket uses the template.
+- **Redirects** from an AI server or a lookup service count as failures. The app never follows
+  one, which would pass the data on to an address you did not configure, so configure an AI
+  server by its final address.
+- **The console** has no sign-in, so `.streamlit/config.toml` makes it answer only on this
+  computer. Opening it from another device takes an explicit `--server.address`, and then anyone
+  who can reach that address can read every ticket and add reviews.
 - **Model files** are joblib artifacts: load only ones you trust. A legacy
   `models/soc_model.joblib` works until the first promotion, which keeps a rollback snapshot.
 - **Console HTML**: the helpers in `src/ui.py` escape the dynamic text they insert (source IPs,

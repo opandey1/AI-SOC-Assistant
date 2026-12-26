@@ -8,16 +8,20 @@ import math
 import os
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pandas as pd
 
+from src.agent import drop_old_tracing_variables
 from src.ingest import MODEL_INPUT_COLUMNS
 from src.runtime import AnalysisRuntime, ConnectionAnalysis, analyze_raw_connection, jsonable_record
+
+if TYPE_CHECKING:
+    from src.feedback import StoredTicket
 
 DEFAULT_TOPIC = "soc.connections"
 DEFAULT_BOOTSTRAP_SERVERS = "localhost:19092"
@@ -42,7 +46,7 @@ class StreamSummary:
     processed: int
     alerts: int
     normals: int
-    stored_tickets: int
+    stored_tickets: int  # new ones: a repeated event keeps the ticket it has
 
 
 def _utc_now() -> str:
@@ -247,12 +251,19 @@ def process_event_stream(
     runtime: AnalysisRuntime,
     provider: str = "template",
     store: Any | None = None,
-    on_analysis: Callable[[ConnectionEvent, ConnectionAnalysis], None] | None = None,
+    on_analysis: (
+        Callable[[ConnectionEvent, ConnectionAnalysis, StoredTicket | None], None] | None
+    ) = None,
 ) -> StreamSummary:
-    """Analyze a stream and persist every generated alert ticket."""
+    """Analyze a stream and persist every generated alert ticket.
+
+    ``on_analysis`` receives the analysis with its ticket as stored, and the stored ticket
+    itself, if any: a repeated event keeps its first ticket, whose ``is_new`` is then false.
+    """
 
     processed = alerts = stored = 0
     for event in events:
+        ticket = None
         analysis = analyze_raw_connection(
             event.record,
             runtime=runtime,
@@ -264,15 +275,16 @@ def process_event_stream(
         if analysis.score.fused_anomaly:
             alerts += 1
             if store is not None:
-                store.log_analysis(
+                ticket = store.log_analysis(
                     analysis,
                     event_id=event.event_id,
                     source=event.source,
                     observed_at=event.observed_at,
                 )
-                stored += 1
+                stored += ticket.is_new
+                analysis = replace(analysis, ticket=ticket.text)
         if on_analysis is not None:
-            on_analysis(event, analysis)
+            on_analysis(event, analysis, ticket)
 
     return StreamSummary(
         processed=processed,
@@ -282,13 +294,20 @@ def process_event_stream(
     )
 
 
-def _print_analysis(event: ConnectionEvent, analysis: ConnectionAnalysis) -> None:
+def _print_analysis(
+    event: ConnectionEvent, analysis: ConnectionAnalysis, stored: StoredTicket | None
+) -> None:
     print(
         f"[{event.observed_at}] {event.event_id} {event.source_ip} -> "
         f"{analysis.predicted_class.upper()} "
         f"(fused confidence {analysis.score.fused_confidence:.1%}, "
         f"reason {analysis.score.alert_reason})"
     )
+    if stored and not stored.is_new:
+        print(
+            f"Already stored as ticket #{stored.id}, so nothing new was stored. The ticket "
+            "below is the stored one; the line above is from this run."
+        )
     if analysis.ticket:
         print(analysis.ticket)
         print()
@@ -431,6 +450,7 @@ def run(args: argparse.Namespace) -> StreamSummary | int:
 
 def main() -> None:
     args = build_parser().parse_args()
+    drop_old_tracing_variables()
     try:
         result = run(args)
     except KeyboardInterrupt:
@@ -441,7 +461,7 @@ def main() -> None:
     else:
         print(
             f"Processed {result.processed} event(s): {result.alerts} alert(s), "
-            f"{result.normals} normal, {result.stored_tickets} ticket(s) stored."
+            f"{result.normals} normal, {result.stored_tickets} new ticket(s) stored."
         )
 
 
