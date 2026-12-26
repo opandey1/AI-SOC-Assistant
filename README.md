@@ -331,8 +331,11 @@ the image checks.
   another project cannot upload the prompt.
 - **Threat intelligence** is off for every provider. `SOC_ENABLE_THREAT_INTEL=true` allows
   AbuseIPDB (`ABUSEIPDB_API_KEY`) and NVD lookups, at most four per ticket, which can disclose
-  the source IP or service. A ticket then takes at most six AI requests. A failed request is
-  not sent again; that ticket uses the template.
+  the source IP or service. The AI then gets at most six turns per ticket, and each turn is one
+  HTTP request: a failed one is not sent again, and that ticket uses the template.
+- **Redirects** from an AI server or a lookup service count as failures. The app never follows
+  one, which would pass the data on to an address you did not configure, so configure an AI
+  server by its final address.
 - **The console** has no sign-in, so `.streamlit/config.toml` makes it answer only on this
   computer. Opening it from another device takes an explicit `--server.address`, and then anyone
   who can reach that address can read every ticket and add reviews.

@@ -181,6 +181,22 @@ def _clean_external_text(value: Any, *, fallback: str, max_length: int) -> str:
     return cleaned[:max_length] or fallback
 
 
+def _get_json(url: str, **options: Any) -> Any:
+    """Ask a lookup service once and return its JSON answer.
+
+    A redirect is a failed request. Following it would send the query, and AbuseIPDB's key, to
+    another address, and report that address's answer as the service's own.
+    """
+
+    import requests
+
+    response = requests.get(url, allow_redirects=False, **options)
+    response.raise_for_status()
+    if response.status_code != 200:  # ``raise_for_status`` accepts a redirect
+        raise requests.exceptions.HTTPError(f"Unexpected status {response.status_code}")
+    return response.json()
+
+
 def lookup_ip_reputation(ip_address: str) -> str:
     """Query AbuseIPDB for IP address reputation."""
 
@@ -200,9 +216,7 @@ def lookup_ip_reputation(ip_address: str) -> str:
     headers = {"Accept": "application/json", "Key": api_key}
 
     try:
-        response = requests.get(url, headers=headers, params=querystring, timeout=5)
-        response.raise_for_status()
-        payload = response.json()
+        payload = _get_json(url, headers=headers, params=querystring, timeout=5)
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
             raise ValueError("Malformed AbuseIPDB response")
         data = payload["data"]
@@ -258,9 +272,7 @@ def lookup_cve(service_name: str) -> str:
     }
 
     try:
-        response = requests.get(url, params=querystring, timeout=10)
-        response.raise_for_status()
-        payload = response.json()
+        payload = _get_json(url, params=querystring, timeout=10)
         if not isinstance(payload, dict):
             raise ValueError("Malformed NVD response")
         vulnerabilities = payload.get("vulnerabilities", [])
@@ -308,10 +320,28 @@ def lookup_cve(service_name: str) -> str:
         return f"Failed to retrieve CVE data for {service}. Invalid API response."
 
 
+def _refuse_redirects(api_client: Any) -> None:
+    """Make an OpenAI or Anthropic client treat a redirect as a failed request.
+
+    LangChain has no setting for this, and models built in the same process share an HTTP
+    client. So it is set on each request, in the hook that both clients call before sending.
+    """
+
+    prepare = api_client._prepare_options
+
+    def prepare_without_redirects(options: Any) -> Any:
+        options = prepare(options)
+        options.follow_redirects = False
+        return options
+
+    api_client._prepare_options = prepare_without_redirects
+
+
 def initialize_llm(provider: str = "ollama", *, retry: bool = True) -> Any:
     """Initialize the requested chat model provider.
 
-    The OpenAI and Anthropic clients send a failed request up to twice more, unless
+    No client follows a redirect: it would send the evidence again, to an address that nobody
+    configured. The OpenAI and Anthropic clients send a failed request up to twice more, unless
     ``retry`` is off. Ollama's client sends each request once.
     """
 
@@ -320,12 +350,16 @@ def initialize_llm(provider: str = "ollama", *, retry: bool = True) -> Any:
         from langchain_anthropic import ChatAnthropic
 
         model = os.getenv("SOC_ANTHROPIC_MODEL", "claude-sonnet-4-5")
-        return ChatAnthropic(model=model, temperature=0.2, **retries)
+        llm = ChatAnthropic(model=model, temperature=0.2, **retries)
+        _refuse_redirects(llm._client)
+        return llm
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 
         model = os.getenv("SOC_OPENAI_MODEL", "gpt-4o")
-        return ChatOpenAI(model=model, temperature=0.2, **retries)
+        llm = ChatOpenAI(model=model, temperature=0.2, **retries)
+        _refuse_redirects(llm.root_client)
+        return llm
     if provider == "ollama":
         from langchain_ollama import ChatOllama
 
@@ -333,7 +367,8 @@ def initialize_llm(provider: str = "ollama", *, retry: bool = True) -> Any:
         # Allow pointing at an Ollama server in another host/container (Docker Compose).
         base_url = os.getenv("OLLAMA_BASE_URL") or os.getenv("OLLAMA_HOST")
         kwargs = {"base_url": base_url} if base_url else {}
-        return ChatOllama(model=model, temperature=0.2, **kwargs)
+        no_redirects = {"follow_redirects": False}
+        return ChatOllama(model=model, temperature=0.2, client_kwargs=no_redirects, **kwargs)
 
     raise ValueError(f"Unsupported LLM provider: {provider}")
 
@@ -360,8 +395,9 @@ def build_agent(
         if enable_threat_intel is None
         else bool(enable_threat_intel)
     )
-    # The limits below count the model's answers and would not see a client's own retries, so
-    # with lookups each request is sent once. Without them the model is asked once per ticket.
+    # The limits below count the model's turns, not the HTTP requests its client sends. With
+    # lookups each turn is one request, because the client neither sends a failed one again nor
+    # follows a redirect. Without lookups there is only one turn.
     llm = initialize_llm(active_provider, retry=not threat_intel_enabled)
     tools, limits = [], []
     if threat_intel_enabled:

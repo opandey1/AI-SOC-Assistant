@@ -2,6 +2,7 @@
 
 import contextlib
 import importlib
+import io
 import json
 import logging
 import os
@@ -275,48 +276,55 @@ def test_lookups_of_both_kinds_share_one_limit_and_the_draft_is_kept(monkeypatch
     assert lookups == ["http"] * 4
 
 
-def _cloud_reply(ticket):
-    """A reply that OpenAI's client and Anthropic's can both read: each uses its own fields.
+def _ai_reply(ticket):
+    """A reply that all three AI clients can read: each uses its own fields.
 
     Without a ticket, it asks for a lookup.
     """
 
     call_id, lookup = str(uuid4()), {"service_name": "http"}
     function = {"name": "lookup_cve", "arguments": json.dumps(lookup)}
-    message = {"role": "assistant", "content": ticket}
+    openai = {"role": "assistant", "content": ticket}
+    ollama = {"role": "assistant", "content": ticket or ""}
     if ticket is None:
-        message["tool_calls"] = [{"id": call_id, "type": "function", "function": function}]
+        openai["tool_calls"] = [{"id": call_id, "type": "function", "function": function}]
+        ollama["tool_calls"] = [{"function": function | {"arguments": lookup}}]
         block = {"type": "tool_use", "id": call_id, "name": "lookup_cve", "input": lookup}
     else:
         block = {"type": "text", "text": ticket}
     return {
-        "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+        "choices": [{"index": 0, "finish_reason": "stop", "message": openai}],
         "type": "message",
         "role": "assistant",
         "model": "test-model",
         "content": [block],
         "usage": {"input_tokens": 1, "output_tokens": 1},
+        "message": ollama,
+        "done": True,
+        "done_reason": "stop",
     }
 
 
 @pytest.fixture
-def cloud_provider(monkeypatch):
-    """A stand-in for OpenAI and Anthropic on this computer, used by their real clients.
+def ai_server(monkeypatch):
+    """A stand-in for OpenAI, Anthropic and Ollama on this computer, used by their real clients.
 
-    Returns the replies to give, each an HTTP error, a ticket or None, and the requests it got.
-    When the replies run out it asks for a lookup every time.
+    Returns the replies to give, each an HTTP status, a ticket or None, and the requests it got.
+    When the replies run out it asks for a lookup every time. A redirect leads back to it.
     """
 
     replies, requests = [], []
 
-    class Provider(BaseHTTPRequestHandler):
+    class Server(BaseHTTPRequestHandler):
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
             requests.append(self.path)
             reply = replies.pop(0) if replies else None
             failed = isinstance(reply, int)
-            body = json.dumps({} if failed else _cloud_reply(reply)).encode()
+            body = json.dumps({} if failed else _ai_reply(reply)).encode()
             self.send_response(reply if failed else 200)
+            if failed and reply < 400:
+                self.send_header("Location", "/elsewhere")
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Retry-After-Ms", "1")  # so that a retry does not slow the test
@@ -326,7 +334,7 @@ def cloud_provider(monkeypatch):
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
     Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
@@ -334,46 +342,89 @@ def cloud_provider(monkeypatch):
     monkeypatch.setenv("OPENAI_API_BASE", f"{address}/v1")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
     monkeypatch.setenv("ANTHROPIC_API_URL", address)
+    monkeypatch.setenv("OLLAMA_BASE_URL", address)
     yield replies, requests
     server.shutdown()
     server.server_close()
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "ollama"])
 @pytest.mark.parametrize(
-    ("threat_lookups", "answers", "expected_ticket", "expected_requests"),
+    ("threat_lookups", "answers", "expected_requests"),
     [
-        ("true", [], TEMPLATE_TICKET, 6),
+        ("true", [], 6),
         # With lookups, a failed request ends the run. A retry would be a seventh request.
-        ("true", [429], TEMPLATE_TICKET, 1),
-        ("true", [None, 500, AI_TICKET], TEMPLATE_TICKET, 2),
-        # Without them the model is asked once, and its client may try that twice more.
-        ("false", [429, 500, AI_TICKET], AI_TICKET, 3),
-        ("false", [429] * 4, TEMPLATE_TICKET, 3),
+        ("true", [429], 1),
+        ("true", [None, 500, AI_TICKET], 2),
+        # So does a redirect. Following one on each turn would send twelve.
+        ("true", [307, None] * 6, 1),
+        ("true", [None, 308, AI_TICKET], 2),
+        # Without lookups there is one turn, and a redirect ends that too.
+        ("false", [307, AI_TICKET], 1),
+        ("false", [308, AI_TICKET], 1),
     ],
 )
-def test_one_ticket_sends_a_cloud_provider_at_most_six_requests(
-    monkeypatch,
-    lookups,
-    cloud_provider,
-    provider,
-    threat_lookups,
-    answers,
-    expected_ticket,
-    expected_requests,
+def test_one_ticket_sends_an_ai_server_at_most_six_requests(
+    monkeypatch, lookups, ai_server, provider, threat_lookups, answers, expected_requests
 ):
-    """Counted where they arrive: LangChain's limits do not see the clients' own retries."""
+    """Counted where they arrive: LangChain's limits see neither a retry nor a redirect."""
 
     monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", threat_lookups)
-    replies, requests = cloud_provider
+    replies, requests = ai_server
     replies += answers
 
     ticket = generate_incident_ticket(
         SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
     )
 
-    assert (ticket, len(requests)) == (expected_ticket, expected_requests)
+    assert (ticket, len(requests)) == (TEMPLATE_TICKET, expected_requests)
+    assert "/elsewhere" not in requests
     assert len(lookups) <= 4
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize(
+    ("answers", "expected_ticket"),
+    [([429, 500, AI_TICKET], AI_TICKET), ([429] * 4, TEMPLATE_TICKET)],
+)
+def test_without_lookups_a_cloud_client_sends_a_failed_request_twice_more(
+    monkeypatch, ai_server, provider, answers, expected_ticket
+):
+    monkeypatch.delenv("SOC_ENABLE_THREAT_INTEL", raising=False)
+    replies, requests = ai_server
+    replies += answers
+
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
+    )
+
+    assert (ticket, len(requests)) == (expected_ticket, 3)
+
+
+@pytest.mark.parametrize("status", [302, 307])
+@pytest.mark.parametrize(
+    ("lookup", "value"), [(lookup_ip_reputation, "192.0.2.1"), (lookup_cve, "http")]
+)
+def test_a_redirected_lookup_is_a_failed_one(monkeypatch, status, lookup, value):
+    """Following it would send the address, and AbuseIPDB's key, wherever it points."""
+
+    from requests import Response
+
+    sent = []
+
+    def send(adapter, request, **kwargs):
+        sent.append(request.url)
+        response = Response()
+        response.status_code, response.request, response.url = status, request, request.url
+        response.headers["Location"] = "https://elsewhere.example/"
+        response.raw = io.BytesIO(b"{}")
+        return response
+
+    monkeypatch.setenv("ABUSEIPDB_API_KEY", "test-only")
+    monkeypatch.setattr("requests.adapters.HTTPAdapter.send", send)
+
+    assert lookup(value).endswith(f"Unexpected status {status}")
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize("prefix", ["LANGSMITH", "LANGCHAIN"])
@@ -851,6 +902,8 @@ def test_ip_lookup_rejects_invalid_input_without_network(monkeypatch):
 
 def test_external_api_malformed_json_is_handled(monkeypatch):
     class MalformedResponse:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
@@ -867,6 +920,8 @@ def test_nvd_lookup_uses_recent_window_and_sorts_newest_first(monkeypatch):
     captured = {}
 
     class NvdResponse:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
@@ -890,7 +945,7 @@ def test_nvd_lookup_uses_recent_window_and_sorts_newest_first(monkeypatch):
                 ]
             }
 
-    def fake_get(url, *, params, timeout):
+    def fake_get(url, *, params, timeout, allow_redirects):
         captured.update(params)
         return NvdResponse()
 
