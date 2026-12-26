@@ -233,10 +233,10 @@ In the current order. The engineering items are proposals, not yet agreed with t
    then mirrors the app's colours (C7), uses the new components on the screens (item 29)
    and redraws items 2-5 and 7-26 where the app differs. `FIGMA_DESIGN_BACKLOG.md` lists
    the node IDs.
-2. **Proposed next:** traces of each ticket's generation (J4) and structured application
-   events (F2), with data minimisation, redaction and retention (F4) designed first
-   ([proposed design](ticket_records_design.md), 25 December); then a SHAP faithfulness
-   and stability study (D4) and drift monitoring (F3).
+2. **Proposed next:** a record of how each ticket was generated (J4) and an event log (F2).
+   Their [design](ticket_records_design.md), including what is kept and for how long (F4),
+   was decided on 26 December; building it is not yet agreed. Then a SHAP faithfulness and
+   stability study (D4) and drift monitoring (F3).
 3. **Proposed later:** complete replay and lineage (E7/E8), adjudication and authenticated
    reviewers (G4/G5), and a design for reporting missed detections (J2). Incident grouping
    (J3) waits for meaningful source identities and timing; the live feature adapter (H2)

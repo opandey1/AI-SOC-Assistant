@@ -1,12 +1,15 @@
 # Design: Ticket Records, Event Log and Retention
 
-**Status:** Proposed. Only the four small fixes of Phase 0 are built. Each later phase
-needs the owner's go-ahead and its own review.
-**Date:** 25 December 2026
+**Status:** Revised after review. The [decisions](#decisions) are made, but only the four
+small fixes of Phase 0 are built. Each later phase needs the owner's go-ahead and its own
+review.
+**Date:** 25 December 2026, revised 26 December 2026
 **Deciders:** repository owner; reviewed under `AGENT-PROTOCOL.md`
 **Covers:** ticket traces (J4), structured application events (F2), and minimisation,
 redaction, integrity and retention (F4), from
 [project status](project_status.md#next-work)
+**Scope:** a local demonstration on public NSL-KDD records with made-up source addresses.
+Real alert data would first need sign-in (G5) and a time limit on tickets.
 
 ## Summary
 
@@ -15,19 +18,20 @@ asks for an AI-written ticket and the app falls back to its own template, the on
 is a log line that names no ticket. The app keeps no trace of threat-intelligence
 lookups at all.
 
-This design proposes:
+This design has five parts:
 
-1. **Four small fixes first** (Phase 0). Reading the code for this design turned up four
+1. **Four small fixes** (Phase 0, built). Reading the code for this design turned up four
    gaps, three of them about where alert data can go. None needs the new record.
-2. **A small record with each new ticket** (Phases 1 and 2): who wrote the text, why an
-   AI draft was refused, and which lookups ran. It is stored with the ticket, kept as
-   long as the ticket, and holds no alert data.
-3. **An event log** (Phase 3): what the app did over time, as JSON lines kept for 30
-   days.
-4. **Retention, access and backup rules** for everything the app stores. Tickets and
-   reviews are never deleted automatically.
-
-Six of the owner's seven decisions are still open ([Decisions Needed](#decisions-needed)).
+2. **A small record for each new ticket** (Phase 1): who wrote the text, why an AI draft
+   was not used, and which lookups were tried. It holds codes from fixed lists, no free
+   text and no alert data, and is kept as long as the ticket. The ticket is always saved
+   first, so a record that fails cannot cost a ticket.
+3. **A separate audit view** (Phase 2), still to be designed. The screens where analysts
+   decide do not show the record.
+4. **An event log** (Phase 3): what the app did over time, as JSON lines kept for 30
+   days. It is off unless switched on.
+5. **Retention, access and backup rules** for everything the app stores. Tickets and
+   reviews are never deleted automatically; the owner checks them on a schedule.
 
 ## What the App Does Today
 
@@ -60,26 +64,27 @@ Read from the code on `main` at `998f865`:
 Checked on 25 December with synthetic data, a fake AI model and a stand-in server on the
 same computer. No real provider, lookup service or LangSmith server was contacted.
 
-| Gap | What was checked | Proposed fix (Phase 0) |
+| Gap | What was checked | Fix (Phase 0) |
 |---|---|---|
-| **LangSmith tracing copies alert data.** If a tracing variable, such as `LANGSMITH_TRACING` or the older `LANGCHAIN_TRACING_V2`, is `true` in the app's environment, perhaps for another project, LangChain uploads every AI run. That includes Ollama runs, which the README says keep the prompt on the configured server. | With either of those two set, the stand-in server received the prompt and the source IP. With `LANGSMITH_TRACING`, no API key was needed for the upload to be sent. With no variable set, or with tracing blocked in code, it received nothing. | Run the AI inside `langsmith.tracing_context(enabled=False)`, which [overrides every such variable](https://docs.langchain.com/langsmith/trace-with-langchain). `langsmith` is already locked through LangChain; importing it means naming it in `requirements.in`. LangChain refuses to run untraced while one of its two oldest variables, `LANGCHAIN_TRACING` and `LANGCHAIN_HANDLER`, is set, so the app drops both from its own process. |
-| **Nothing limits the lookups for one ticket.** `create_agent` allows 9,999 steps. | A fake AI that always asked for another lookup had made 300 when the test stopped it. With the fix, it got four and the app used its template. | At most four lookups and six requests to the AI per ticket. |
+| **LangSmith tracing copies alert data.** If a tracing variable, such as `LANGSMITH_TRACING` or the older `LANGCHAIN_TRACING_V2`, is `true` in the app's environment, perhaps for another project, LangChain uploads every AI run. That includes Ollama runs, which the README says keep the prompt on the configured server. | With either of those two set, the stand-in server received the prompt and the source IP. With `LANGSMITH_TRACING`, no API key was needed for the upload to be sent. With no variable set, or with tracing blocked in code, it received nothing. | The AI runs inside `langsmith.tracing_context(enabled=False)`, which [overrides every such variable](https://docs.langchain.com/langsmith/trace-with-langchain). `langsmith` was already locked through LangChain; importing it means naming it in `requirements.in`. LangChain refuses to run untraced while one of its two oldest variables, `LANGCHAIN_TRACING` and `LANGCHAIN_HANDLER`, is set, so the console and the commands drop both as they start. A program that imports the ticket code keeps its environment, and gets the template until it unsets them. |
+| **Nothing limits the lookups for one ticket.** `create_agent` allows 9,999 steps. | A fake AI that always asked for another lookup had made 300 when the test stopped it. With the fix, it got four and the app used its template. | At most four lookups and six AI requests per ticket. The clients of OpenAI and Anthropic would send a failed request up to twice more, which the limit does not see, so that is off while lookups are on. |
 | **The console answers on every network interface** when started with the README's `streamlit run streamlit_app.py`, and it has no sign-in. Docker is not affected: Compose publishes the port on this computer only. | Read in the installed Streamlit 1.68: with no address set, it listens on `0.0.0.0`. Whether another computer gets through also depends on the firewall, which was not tested. | `address = "127.0.0.1"` in `.streamlit/config.toml`. The address in Compose's own command still wins (checked with `streamlit config show`). |
-| **A repeated event shows text that was not stored.** The store keeps the first ticket for an event, but the console shows and downloads the new one under the stored ticket's number. From the template, only the time differs; an AI draft can differ throughout. | The same dataset row replayed twice in the real console: ticket #1 both times, the second text on screen, the first in the database. | Show and download the stored text. |
+| **A repeated event shows text that was not stored.** The store keeps the first ticket for an event, but the console shows and downloads the new one under the stored ticket's number. From the template, only the time differs; an AI draft can differ throughout. | The same dataset row replayed twice in the real console: ticket #1 both times, the second text on screen, the first in the database. | The console and the stream command show the stored text and say so. |
 
 ## Goals and Non-Goals
 
 **Goals**
 
-- For any ticket stored from now on, say who wrote the text and, if an AI was asked but
-  the template was used, why.
-- Say which lookups ran for it, and whether they asked about the ticket's own source IP.
+- For tickets stored from now on, say who wrote the text and, if an AI was asked but the
+  template was used, why.
+- Say which lookups were tried, and whether they asked about the ticket's own source IP.
 - Make fallbacks countable by provider, model and reason.
 - Add no new copy of alert data, and set a clear rule for how long each kind is kept.
 
 **Non-goals**
 
-- Keeping prompts, AI drafts or full model traces.
+- Keeping prompts, refused AI drafts or full model traces.
+- [Proving where data went](#what-a-record-does-not-prove).
 - Sign-in, permissions between users, or proof against tampering (G5 comes first).
 - Filling in records for tickets that already exist.
 - Token counts or cost. They could be added later as plain numbers.
@@ -89,16 +94,19 @@ same computer. No real provider, lookup service or LangSmith server was contacte
 
 - **I1 Training never reads it.** Training reads reviews and raw records by named
   columns (`review_snapshot` and `feedback_examples` in `src/feedback.py`). It never
-  reads the new tables, and they do not change a cohort's digest.
-- **I2 The ticket comes first.** A record or event that cannot be written never blocks,
-  changes or loses a ticket or a review.
+  reads the new tables, and they do not change a cohort's digest. What analysts are
+  shown can still change training, so [they are not shown it](#showing-it).
+- **I2 The ticket comes first.** It is saved on its own, before its record is written. A
+  record or event that fails never changes, hides or loses a ticket or a review, and
+  nothing is reported as saved before it is.
 - **I3 No alert data.** A record or event never holds anything listed under [Never
-  Recorded](#never-recorded).
-- **I4 The record describes the stored text.** It is written only when the ticket itself
-  is new, so a repeated event cannot attach a second run to the first run's text.
-- **I5 Closed fields only.** Every field is a number, a yes/no, a time, a listed code or
-  a name that passes a strict pattern. With no free text, nothing has to be redacted
-  later.
+  Recorded](#never-recorded). It is not anonymous: its ticket number leads to the ticket.
+- **I4 The record describes the stored text.** Only the run that stored the ticket
+  writes one. When an event repeats, the new run's details are dropped with its text.
+- **I5 Listed codes only.** Every value is a code listed in this document, a yes/no, a
+  count, a time set by the app, or an ID the app itself gave out. Text from a setting, a
+  provider, a library or a person is never copied, however harmless it looks: a model
+  name can be set to an IP address. Whatever is not on a list becomes `unknown`.
 - **I6 Unknown stays unknown.** A ticket without a record reads "not recorded", never
   "template".
 
@@ -106,57 +114,113 @@ same computer. No real provider, lookup service or LangSmith server was contacte
 
 ### Fields
 
-`ticket_provenance` holds one row per ticket, like `review_provenance` for reviews:
+`ticket_provenance` holds at most one row per ticket, like `review_provenance` for
+reviews:
 
 | Field | Values | Why it is kept |
 |---|---|---|
-| `ticket_id` | The ticket's number | Links the two |
+| `ticket_id` | The number the database gave the ticket | Links the two |
 | `outcome` | `template` (asked for), `ai` (draft accepted), `fallback` (AI asked, template used) | Who wrote the text |
-| `provider` | `template`, `ollama`, `openai`, `anthropic` | Which service was asked |
-| `model` | The configured model name, such as `gpt-4o` | Which model was asked |
-| `model_reported` | The model name in the provider's answer | Configured names can be aliases that later point to a newer model |
-| `reason` | One of the 13 reason codes `src/agent.py` logs today; `fallback` only | Why the template was used |
-| `error_type` | The exception's class name; `provider_error` only | Tells a timeout from a missing key |
-| `server` | `loopback` or `other` | Whether the evidence was sent to an address beyond this computer. Read from Ollama's configured address; always `other` for OpenAI and Anthropic |
-| `lookups_enabled` | Yes or no | Tells "none made" from "not allowed" |
-| `duration_ms` | Length of the AI run | Shows a slow provider |
-| `writer_version` | A whole number | Raised when a field, a reason code or a check changes, so counts made under different rules are not mixed |
+| `provider` | `template`, `ollama`, `openai`, `anthropic`, `unknown` | Which service was asked |
+| `model` | `mistral`, `gpt-4o`, `claude-sonnet-4-5`, `unknown` | Which model was asked |
+| `reason` | A reason code; `fallback` only | Why the template was used |
+| `failure` | A failure code; `provider_error` only | Tells a timeout from a missing key |
+| `configured_server` | `this_computer` or `other` | Where the settings pointed. Read from Ollama's address; always `other` for OpenAI and Anthropic |
+| `lookups_allowed` | Yes or no | Tells "none tried" from "not allowed" |
+| `writer_version` | A whole number | Raised when a field, a code or a check changes, so counts made under different rules are not mixed |
 
 For a template ticket, only `ticket_id`, `outcome`, `provider` and `writer_version` are
 filled in.
 
-`ticket_lookups` holds one row per lookup:
+`ticket_lookups` holds one row for each lookup tried, at most four per ticket. A lookup
+over the limit is refused before it runs, so it gets no row.
 
 | Field | Values |
 |---|---|
-| `ticket_id`, `position` | The ticket's number and the lookup's place in the run |
+| `ticket_id`, `position` | The ticket's number, and the lookup's place in the run, 1 to 4 |
 | `lookup` | `ip_reputation` or `cve` |
-| `result` | `found`, `none_found`, `not_configured`, `invalid_input`, `unavailable`, `invalid_response` |
+| `result` | A lookup result |
 | `own_address` | For an IP lookup with a valid address, whether it was the ticket's own source IP; otherwise empty |
 
-- A request left the app for `found`, `none_found`, `unavailable` and
-  `invalid_response`. For `unavailable`, it may not have arrived.
-- A ticket has at most four lookup rows. A lookup over the limit is refused before it
-  runs, so it sends nothing and gets no row.
-- `server` and `provider` describe how the app was configured. They are not proof of
-  where the data went: a base-address variable can point any provider at another server.
-  In Compose, Ollama runs in its own container, so it reads `other`.
-- `model`, `model_reported` and `error_type` come from settings, a provider and a
-  library. Each must be at most 100 letters, digits or `. _ : / @ -`; anything else, or
-  an unknown provider, is stored as `unrecognised`. `model_reported` is the only field
-  another server fills in, so it is shown as plain text and nothing depends on it.
+The ticket's number is the primary key of `ticket_provenance`, which refers to `tickets`.
+`ticket_lookups` refers to `ticket_provenance`. Deleting a ticket deletes both
+(`ON DELETE CASCADE`).
+
+### Codes
+
+**Reason.** Twelve say which check the AI's draft failed: `not_a_string`, `empty`,
+`oversized`, `missing_section`, `preamble_before_first_section`, `sections_out_of_order`,
+`duplicate_section`, `unsafe_spl`, `section_2_body_mismatch`, `section_3_body_mismatch`,
+`raw_shap_reference` and `raw_shap_value_leak`. The last, `provider_error`, says that
+there was no draft. These are the codes `src/agent.py` logs today.
+
+**Failure,** when there was no draft:
+
+| Code | When |
+|---|---|
+| `no_key` | The provider's API key is not set |
+| `key_refused` | The provider answered 401 or 403 |
+| `rate_limited` | It answered 429 |
+| `request_refused` | It gave any other 4xx answer, such as for a model it does not have |
+| `server_error` | It gave a 5xx answer |
+| `bad_answer` | The app could not read the answer |
+| `timed_out` | No answer came in time |
+| `no_connection` | The connection failed or broke off |
+| `call_limit` | The AI still wanted to go on after its last allowed request |
+| `not_installed` | The provider's package is missing |
+| `unknown` | Anything else |
+
+Each code was tried on real errors from the providers' client libraries and LangChain,
+with a stand-in server. A missing key needs its own check: Anthropic's client reports one
+as a failed connection, without sending anything.
+
+**Lookup result:**
+
+| Code | What happened | Did the query reach the service? |
+|---|---|---|
+| `answered` | A usable answer | Yes |
+| `error_status` | An HTTP error, such as 429 | Yes |
+| `bad_answer` | An answer the app could not read | Yes |
+| `no_answer` | No connection, a broken one, or a timeout | Not known |
+| `no_key` | The service's API key is not set | No |
+| `bad_input` | Not a valid address or service name | No |
+| `unknown` | Any other error | Not known |
+
+**Model.** The three names are the app's defaults. A configured name counts only if it is
+exactly one of them for that provider. Listing another model is a change to the code.
+
+**One place for the lists.** They will be types in the code. The table and the event log
+are each written by one function that takes only those types, so neither can store free
+text. The database itself checks what will not change: `outcome`, the yes/no values, the
+positions, and that `reason` and `failure` are filled in exactly when they should be. It
+does not repeat the longer lists, because every new code would then mean changing the
+table in each existing database. SQLite can change a check only from version 3.53 on
+(tested); with an older one, the table has to be rebuilt.
+
+### What a Record Does Not Prove
+
+- **Where data went.** `provider`, `model` and `configured_server` repeat the settings. A
+  base-address variable or a proxy can send a request elsewhere. In Compose, Ollama runs
+  in its own container, so `configured_server` reads `other`.
+- **That anything was sent.** After `timed_out`, `no_connection` or a lookup's
+  `no_answer`, the data may or may not have left. The lookup library raises the same
+  error for "never connected" and "cut off after the query arrived" (tested).
+- **How many requests were made.** With lookups on, there are at most six, each sent
+  once. With lookups off, the AI is asked once per ticket, but the clients of OpenAI and
+  Anthropic may send that request up to three times.
 
 ### Never Recorded
 
 - The prompt, and AI drafts. An accepted draft is the ticket itself. A refused one
   failed a safety check and can hold the evidence, invented claims or an unsafe query.
-- The value a lookup asked about, and its answer.
+- The value a lookup asked about, and its answer, including whether it found anything.
 - Any IP address, connection record, feature value or SHAP value.
 - Analyst names and notes.
-- API keys and server addresses. The only settings kept are the model name, whether
-  lookups were allowed, and whether the AI server was at this computer's own address.
-- Exception messages and tracebacks. A failed lookup's message contains the address it
-  asked about (tested).
+- API keys, server addresses, and settings as they were typed.
+- The model name a provider reports. It is text from another server, and no pattern can
+  tell a model name from an address or a key.
+- The class names, messages and tracebacks of errors. A failed lookup's message contains
+  the address it asked about (tested).
 
 ### Writing It
 
@@ -168,45 +232,73 @@ filled in.
    several lookups at once, so the list needs a lock.
 3. **`ConnectionAnalysis` gains one optional field,** so existing callers keep working.
    The console, the command line and the stream consumer all get tickets through it.
-4. **`FeedbackStore.log_analysis` writes everything in one transaction:** the ticket,
-   then the record and its lookups inside a savepoint, and only if the ticket is new. If
-   the record fails, it is dropped whole, the ticket stays, and one warning is logged.
-   This order was tried on a throwaway database.
-5. **Existing databases need no migration.** The tables are created if missing, as
-   `review_provenance` was. Older versions of the app ignore them.
+4. **`FeedbackStore.log_analysis` saves the ticket first,** in a transaction of its own,
+   exactly as today.
+5. **Then the record, if the ticket is new,** in a second transaction. It creates the two
+   tables if they are missing, adds the record and its lookups, and commits all of it or
+   nothing. It waits at most one second for a locked database.
+
+| What goes wrong | What is left |
+|---|---|
+| The ticket cannot be saved | The error is raised as today. No ticket, no record and no "saved" event |
+| The record cannot be built, written or committed, or its tables cannot be made | The ticket, with the same text, and no record. One warning gives the ticket's number and a code |
+| The app is stopped between the two | The ticket, and no record |
+
+A missing record is never added later: what happened in that run is gone, and a repeat of
+the event is a different run.
+
+This was tried on throwaway databases with a refused value, a full disk, a database locked
+by another program, and a process killed between the two steps. The ticket was kept every
+time. One transaction for both would not do that: a savepoint protects the ticket from a
+refused value, but when the disk is full SQLite undoes the whole transaction, ticket
+included (tested).
+
+Existing databases need no migration, and older versions of the app ignore the new tables
+(tested).
+
+### Reading It
+
+- **By the stored ticket's number,** from the database that holds the ticket. The details
+  of a run that stored nothing are never shown or attached to a ticket.
+- **"Not recorded"** if there is no row, or no table: an older ticket, or one whose
+  record failed. A repeat of the event does not change that.
+- **In a query of its own,** so a record that cannot be read never hides a ticket.
+- **A code this version does not know** reads `unknown`.
+- **Two programs given the same event at once** still leave one record, by the one that
+  stored the ticket. In a trial, three processes raced for the same 60 events. Each of the
+  60 tickets had one record, and it named the author of the stored text.
 
 ### Showing It
 
-- **Command line (Phase 1):** `python -m src.feedback origins` counts tickets by
-  provider, model, outcome and reason.
-- **Console (Phase 2):** one line under the ticket, in Triage and in the review queue:
-  - "Written by the template"
-  - "Written by AI: anthropic, claude-sonnet-4-5. Lookups: IP reputation (found)"
-  - "Template used. The AI draft failed a check: unsafe query"
-  - "Not recorded"
-- **Download (Phase 2):** the file ends with the same line, because the file is what
-  gets shared. The stored text does not change.
-
-A reviewer who sees "Written by AI" may check the wording more carefully. That is the
-purpose. The line is not a verdict on the alert, which the
-[triage design](triage_assessment_design.md) keeps away from reviewers: the
-classification and evidence sections are the same whoever wrote the ticket.
+- **On the command line** (Phase 1): `python -m src.feedback origins` counts tickets by
+  provider, model, outcome and reason, including those not recorded. `--ticket 12` prints
+  the record of one ticket.
+- **Not where analysts decide.** Triage, the review queue and the downloaded ticket stay
+  as they are. "Written by AI" could make a reviewer decide differently. Reviews are
+  training data, so the label would change training although training never reads the
+  record. That holds for a second reviewer as much as for the first.
+- **In an audit view** (Phase 2), for checking how tickets were written, apart from
+  reviewing them. It gets its own design and review before it is built or drawn in Figma.
+- **This is not blinding.** There is no sign-in, so a reviewer can run the command or open
+  the audit view first, and an AI's wording may give it away.
 
 ### Where to Store It
 
 | Option | For | Against |
 |---|---|---|
 | A. More columns on `tickets` | Simplest to read | Changes an existing table; a list of lookups does not fit in columns |
-| **B. Two tables in the feedback database (recommended)** | Same transaction and same backup as the ticket; deleted with it; follows `review_provenance` | More data beside the training reviews, so I1 needs its own test |
-| C. A separate database | Can be deleted on its own | A crash can leave a ticket without its record. Ticket numbers restart when a database is reset, so it needs a store identity |
-| D. Log lines only | No new tables | The console cannot show them, and counting means parsing logs |
+| **B. Two tables in the feedback database (chosen)** | Same file and same backup as the ticket; deleted with it; follows `review_provenance` | More data beside the training reviews, so I1 needs its own test |
+| C. A separate database | Can be deleted on its own | Not deleted with its ticket. Ticket numbers restart when a database is reset, so it needs a store identity |
+| D. Log lines only | No new tables | Finding one ticket's record means searching logs, and only for 30 days |
 | E. A tracing service | Full detail and a ready-made interface | Built to keep prompts and answers, the opposite of I3 |
 
 ## The Event Log
 
 A separate, later step. It covers what leaves no ticket: failures, repeated events,
-reviews that could not be saved, and retraining. It would be on by default, with a
-setting to turn it off. `state/` is already ignored by Git and Docker.
+reviews that could not be saved, and retraining. It is off unless `SOC_EVENT_LOG=true`,
+and it is not offered until tests show that its fields are checked, that old files go on
+time, and that a log that cannot be written stops nothing. `state/` is already ignored by
+Git and Docker.
 
 Each line is one JSON object with `schema`, `at` (UTC), `event`, `run_id` (random,
 shared by the events of one action) and `component` (`console`, `cli` or `stream`),
@@ -214,29 +306,65 @@ plus:
 
 | Event | Fields |
 |---|---|
-| `scoring_finished` | Connections processed, alerts, `duration_ms`. One per request, replay or consumer run, not one per connection |
-| `ticket_written` | `ticket_id`; whether it was stored, a repeat or not stored; `outcome`, `provider`, `model`, `reason`, `error_type`, number of lookups, `duration_ms` |
-| `triage_failed` | The stage and `error_type`, as the console logs today |
-| `review_saved`, `review_failed` | `ticket_id`, and the review's number and disposition, or `error_type` |
-| `retraining_finished` | Result, reason code, candidate ID, `duration_ms` |
-| `model_changed` | Promoted or rolled back, or the reason it was refused; candidate ID |
+| `scoring_finished` | `connections`, `alerts`, `duration_ms`. One per request or replay, not one per connection. A stream consumer writes one at each day change and when it stops |
+| `ticket_stored` | `ticket_id`; `outcome`, `provider`, `model`, `reason`, `failure`, `lookups` (how many), `duration_ms` of the AI run |
+| `ticket_repeated` | `ticket_id` of the stored ticket, and nothing about the new run |
+| `triage_failed` | `stage`, `failure` |
+| `review_stored` | `ticket_id`, `review_id`, `disposition` |
+| `review_failed` | `failure` |
+| `retraining_finished` | `result`; `reason` if it failed; `candidate_id` if one was saved; `duration_ms` |
+| `model_changed` | `action`, `candidate_id` |
+| `model_change_refused` | `action`, `reason` |
+
+| Code | Values |
+|---|---|
+| `stage` | `input`, `runtime`, `inference`, `storage`, as the console logs today |
+| `failure`, outside the AI | `bad_value`, `file`, `database`, `unknown` |
+| `disposition` | `confirmed_attack`, `false_positive`, `needs_investigation` |
+| `result` | `passed` or `rejected` by the evaluation check, `failed` |
+| `action` | `promote`, `rollback` |
+| `reason`, for retraining and model changes | `registry_not_initialized`, `reviews_changed`, `dataset_changed`, `active_model_changed`, `stale_selection`, `stale_candidate_reference`, `unknown` |
 
 - **I3 and I5 apply.** Each event is a fixed type with fixed fields, not a free-form log
   call.
+- **Only what has happened.** An event is written after the change it reports is
+  committed.
+- **An ID comes from the store that gave it out,** never from what was typed. Ticket and
+  review numbers are the ones the database returned. Candidate IDs, which are random, are
+  read from the registry's own record. A failed action has no ID: what failed may be a
+  mistyped one.
+- **A line that cannot be written stops nothing.** The error is caught, reported once per
+  process in the normal log, and that event is lost.
 - **It does not pass through Python's root logger.** At DEBUG level, the HTTP library
   logs a lookup's full address, including the IP it asked about (tested).
 - **Retraining is logged by `src/model_registry.py` and the console.** `src/retrain.py`
   is part of E3's fixed recipe and must not change, so running it directly stays
   unlogged.
 
+### Files
+
 | Where to write it | For | Against |
 |---|---|---|
-| **One file per process per day in `state/events/` (recommended)** | No two processes share a file; deletion is removing old files; log tools such as Splunk can read it as it is | Several files to read |
+| **One file per process per UTC day in `state/events/` (chosen)** | No two processes share a file; deletion is removing old files; log tools such as Splunk can read it as it is | Several files to read |
 | One rotating file | A single file | On Windows, it cannot rotate while another process has it open: 17 of 20 test lines were lost |
 | Standard error only | Nothing to manage; suits containers | A local run keeps nothing |
 
-File names carry a random suffix rather than a process number, because two containers
-sharing the `soc-state` volume can have the same process number.
+- **Names** carry a random suffix rather than a process number, because two containers
+  sharing the `soc-state` volume can have the same process number.
+- **Each line** opens the file, adds to it and closes it, so the app holds no file open.
+  A process only ever writes today's file.
+- **Old files go** when the app starts, even if the log has been switched off since, and
+  when the UTC date changes under a running process. The stream consumer notices within
+  about a second, even with no events. A console notices at its next event.
+- **An event is kept for 30 to 31 days,** because a file is deleted 31 days after the day
+  it covers. While the app is off, or a console sits unused, nothing is deleted; the next
+  start or event does it.
+- **Only its own files.** The app deletes only names it would write itself. If another
+  program has one open, Windows refuses to delete it (tested), and the app tries again at
+  the next day change or start.
+
+These rules were tried with a made-up clock, including a consumer that got no events for a
+month.
 
 ## Retention, Access and Backup
 
@@ -245,14 +373,32 @@ sharing the `soc-state` volume can have the same process number.
 | Data | Kept for | Why |
 |---|---|---|
 | Ticket record and lookups | As long as the ticket; deleted with it | They explain the ticket, and say less than the ticket beside them |
-| Event log | 30 days. Older files are deleted when the app starts, and only files whose names the app itself would write | Long enough to see a trend |
+| Event log | 30 to 31 days | Long enough to see a trend |
 | Refused AI drafts | Never kept | See [Never Recorded](#never-recorded) |
 | Tickets and reviews | Until the owner deletes them, as today | Reviewed tickets are the training data and the evidence behind promoted models. An unreviewed ticket is an alert nobody has looked at. Neither should disappear silently |
-| Container logs | Three files of 10 MB for each service (Phase 3) | They hold whole tickets and have no limit today |
+| Backups and downloaded tickets | Until the owner deletes them | The app does not know where they are |
+| Container logs | Three files of 10 MB for each service (Phase 4) | They hold whole tickets and have no limit today |
 
-If deleting tickets is ever added, it should be a command with a preview, never
-automatic. It must also clear the freed space: in the installed SQLite, deleted content
-stays in the file until it is overwritten (`secure_delete` is off).
+Keeping raw records with no time limit suits this demonstration only. So that it stays a
+choice, the owner goes through tickets, reviews, backups and downloads on a schedule and
+deletes what is no longer needed. Proposed: every three months, first on 1 April 2027.
+
+### Deleting a Ticket
+
+There is no command for this today. If one is added, it must show what would go, ask
+first, and do steps 2 and 3 itself. Until then:
+
+1. **Stop the app,** and anything else that has the database open.
+2. **Delete the ticket with `PRAGMA foreign_keys = ON`.** Its reviews, record and lookups
+   go with it. SQLite leaves that setting off, and then they stay behind (tested).
+3. **Run `VACUUM`, then `PRAGMA wal_checkpoint(TRUNCATE)`.** Until both are done, the
+   deleted text is still in the database file or in the `-wal` file beside it (tested).
+4. **Look for copies:** backups, which hold everything the database held that day,
+   downloaded tickets and container logs.
+
+Deleting a reviewed ticket also changes the training data. A candidate trained on it can
+no longer be promoted, and its report in `models/registry/` still holds the ticket's
+number and its reviewers' names.
 
 ### Who Can Read It
 
@@ -282,49 +428,65 @@ the whole `state` folder.
 
 ## Testing
 
-- **Origin:** each outcome and each of the 13 reasons gives the right record; the
-  returned text is the same as today's.
+- **Origin:** every outcome, reason and failure gives the right record, and an error that
+  is not listed gives `unknown`. The returned text is the same as today's.
 - **Lookups:** every result code; the limit of four; lookups made before a provider
   failure are kept; the ticket's own address against another one.
-- **Privacy:** known marker values placed in the source IP, features, prompt, draft,
-  lookup answers, exception messages, notes and server address never appear in a record
-  or event.
-- **Storage:** a repeated event keeps the first record; a record that fails leaves the
-  ticket and one warning; an existing database opens and its tickets read "not
-  recorded"; deleting a ticket deletes its record.
+- **Privacy:** markers that look like valid values (`192.0.2.1`, `2001:db8::1`,
+  `user@example.test`, a made-up key) go in wherever outside text can enter: the provider,
+  model and server settings; the prompt, draft and lookup answers; the model name a
+  provider reports; error names and messages; analyst names and notes; and IDs typed on
+  the command line. None may appear in a record, an event or a warning about either.
+- **Failures:** each row of the table in [Writing It](#writing-it) leaves the ticket and
+  its text as described, and reports nothing as saved that was not.
+- **Repeats:** the same event run twice with different authors keeps the first text and
+  record. A ticket from before the change, or one whose record failed, stays "not
+  recorded". Two processes given the same event leave one ticket and one record.
+- **Storage:** an existing database opens; deleting a ticket deletes its record and
+  lookups.
 - **Training:** `review_snapshot`, `feedback_examples` and the cohort digest are
   identical with and without records.
-- **Phase 0:** no upload with any tracing variable set; the lookup and AI-request limits;
-  the console's address in a local run and in Compose; the stored text shown for a
-  repeated event.
-- **Event log:** two processes at once; a change of date; a folder that cannot be
-  written; deletion touches only its own files.
+- **Review screens:** Triage, the review queue and the download are the same with and
+  without records.
+- **Phase 0:** no upload with any tracing variable set, and an importing program's
+  environment left alone; the lookup and AI-request limits, also when a request fails;
+  the console's address in a local run and in Compose; the stored text shown and named for
+  a repeated event.
+- **Event log:** off by default; two processes at once; a day change in a running
+  process, also with no events; deletion touches only its own files and copes with one in
+  use; a folder that cannot be written and a full disk stop nothing.
 
 ## Rollout
 
 Each phase is its own branch and review.
 
-0. **Four small fixes.** No new data. Built on 25 December on `claude/alert-data-gaps`.
+0. **Four small fixes.** No new data. Built on 25 and 26 December on
+   `claude/alert-data-gaps`.
 1. **Recording,** with the command-line counts. Nothing changes on screen.
-2. **Showing it** in the console and the download. This changes Triage and the review
-   queue, so it should land before the Figma redraw starts or wait until it ends. The
-   README and reference screenshots that show a ticket have to be retaken.
-3. **The event log,** and the size limit on container logs.
-4. **The backup command.**
+2. **The audit view.** Its own design and review come first, before anything is drawn in
+   Figma.
+3. **The event log,** off by default.
+4. **The backup command,** and the size limit on container logs.
 
-## Decisions Needed
+## Decisions
 
-- **D1 The Phase 0 fixes.** Decided on 25 December: all four. Two have a cost: this app
-  can no longer be traced with LangSmith without a code change, and opening the console
-  from another device needs an explicit `--server.address`.
-- **D2 The fields.** Recommended: as listed, including the model name the provider
-  reports.
-- **D3 Refused AI drafts.** Recommended: never kept. The cost is that a refusal can be
-  counted but not read afterwards.
-- **D4 Storage.** Recommended: option B, two tables in the feedback database.
-- **D5 Retention.** Recommended: records as long as their ticket, the event log for 30
-  days, and no automatic deletion of tickets or reviews.
-- **D6 Showing it in the console, and when.** Recommended: yes, before the Figma redraw
-  starts.
-- **D7 The event log.** Recommended: yes, but after Phases 1 and 2. They answer the main
-  question without it.
+The owner decided D1 on 25 December 2026, and D2 to D7 on 26 December after the review.
+
+- **D1 The Phase 0 fixes.** All four. They have costs: this app can no longer be traced
+  with LangSmith without a code change; opening the console from another device needs an
+  explicit `--server.address`; and with lookups on, one failed AI request is enough to get
+  the template.
+- **D2 The fields.** Only the coded ones above. The app matches models and failures to its
+  own lists and keeps no name a provider reports. The cost: a model that is not listed
+  reads `unknown`, and a provider that points a name at a newer model goes unnoticed.
+- **D3 Refused AI drafts.** Never kept. The reason codes count them, and made-up examples
+  stand in for them in tests. The cost: a refusal can be counted but not read afterwards.
+- **D4 Storage.** Option B. The ticket is saved first; the record is added only to a new
+  ticket, is deleted with it, and is left out if anything fails.
+- **D5 Retention.** Records as long as their ticket, events for 30 days, nothing deleted
+  automatically from tickets or reviews, and a scheduled check by the owner. The interval
+  of three months is a proposal.
+- **D6 Showing it.** Not in Triage, the review queue or the download. A separate audit
+  view is designed first, before any Figma change.
+- **D7 The event log.** Later and off by default, after its tests for checked fields,
+  retention and failures exist.
