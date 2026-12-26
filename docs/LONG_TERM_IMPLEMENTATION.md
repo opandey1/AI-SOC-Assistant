@@ -85,7 +85,7 @@ ticket_id = store.log_analysis(
     analysis,
     event_id=f"validated-false-positive-{index}",
     source="validation-replay",
-)
+).id
 store.record_review(
     ticket_id,
     disposition="false_positive",
