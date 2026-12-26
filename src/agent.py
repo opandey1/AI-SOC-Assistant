@@ -858,9 +858,11 @@ def drop_old_tracing_variables() -> None:
     """Let this process write untraced AI tickets. Only for a program that owns its process.
 
     While either of these is set, LangChain refuses to run untraced, and every AI ticket would
-    be the template. Removing them affects every thread and later child process, so the console
-    and the commands do it once as they start. ``generate_incident_ticket`` never does: a
-    program that imports it keeps its environment, and gets the template until it unsets them.
+    be the template. Removing them affects every thread and later child process, so only the
+    commands do it, as they start, and the console, at the top of its script. That script runs
+    again on every interaction; by then there is nothing left to remove.
+    ``generate_incident_ticket`` never does: a program that imports it keeps its environment,
+    and gets the template until it unsets them.
     """
 
     for variable in ("LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"):
