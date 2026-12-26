@@ -110,9 +110,10 @@ def layout(console, name):
 def disposition_cards(page):
     """Each description sits inside its option's card, and every card spans the group (C10)."""
 
-    geometry = page.locator(".st-key-review_disposition").evaluate("""root => {
+    # Streamlit loads the radio's code on first use, so the form can be visible before its cards
+    # exist. evaluate() waits for the element it is called on: the group, not the form.
+    geometry = page.locator(".st-key-review_disposition [role=radiogroup]").evaluate("""group => {
             const box = el => el.getBoundingClientRect().toJSON();
-            const group = root.querySelector('[role=radiogroup]');
             return {group: box(group), cards: [...group.children].map(card => ({
                 card: box(card),
                 label: box(card.querySelector('[data-testid=stRadioOption]')),
@@ -298,6 +299,10 @@ def test_review_validation_save_and_model_cohort(console):
     save.click()
     expect(page.get_by_text("No ticket selected", exact=True)).to_be_visible()
     select(page, "All", scope=page.locator(".st-key-review_state"))
+    # "No ticket selected" was already there. Wait for this filter's own table: the one before
+    # it has a single row, and a click below that would be lost.
+    expect(page.locator('[class*="st-key-review_queue_table_"][class*="_all_"]')).to_be_visible()
+    settled(page)
     expect(page.get_by_text("No ticket selected", exact=True)).to_be_visible()
     select_ticket(page, index=1)
     expect(page.get_by_role("textbox", name="Analyst", exact=True)).to_have_value("")

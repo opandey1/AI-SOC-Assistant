@@ -787,3 +787,57 @@ Before the fix, case 23 found 8 stale elements and case 24 found 12; with it, no
 positions and sizes of the elements on Triage, Review queue and Model (empty, with a
 candidate, and with its history open) were compared at 1440 px before and after the fix,
 and none moved.
+
+## Measured Too Early - 25 December 2026
+
+Two cases each failed once in local runs of all 52 cases, in three groups at once, and passed
+when run again. Both faults were in the tests, which measured the page before it was ready.
+Application code is unchanged; no retries, fixed sleeps or longer timeouts were added.
+
+### Disposition cards
+
+`test_review_validation_save_and_model_cohort[chromium-390]` failed with "Cannot read
+properties of null (reading 'getBoundingClientRect')".
+
+- **Cause.** Streamlit downloads a control's code the first time a page shows that control,
+  and draws a grey placeholder until the code arrives. The review form is then already visible
+  and nothing is stale, so `select_ticket` returned before the disposition cards existed, and
+  `disposition_cards` measured them at once.
+- **Fix.** `disposition_cards` now measures the radio group itself, so Playwright waits for it.
+- **Check.** With that one file (`Radio.*.js`) arriving 1.5 s late, the test on `main`
+  (`998f865`) failed at 390 and 1440 px, the widths tried, with the same message; with the fix
+  it passed at all four widths. On the same page the old and the new helper measured the same
+  at every width, and with the styles from before C10 both still failed at 1024 and 1440 px,
+  where that fault shows.
+
+### Class button contrast
+
+`test_rendered_text_and_control_boundaries_meet_wcag_aa[chromium-1440]` failed on the text of
+the DOS button, at 3.39:1. That is its disabled grey; enabled, it measures 6.03:1.
+
+- **Cause.** The class buttons are enabled by the rerun that choosing a disposition starts.
+  Nothing is stale until that rerun begins, so `settled()` passed at once. On a quiet computer
+  the first element was marked stale 47 ms after the click, and DOS was enabled at 363 ms.
+- **Fix.** The test waits for DOS to be enabled, and only then for the page to settle.
+- **Check.** With everything the page sends to the app 0.4 s late, `main` failed with the same
+  value and the fix passed. With the fix, all 180 measurements were the same on a normal page,
+  with that delay, and with the page's processor slowed four times. With DOS's red darkened in
+  a copy, the test still failed on that button.
+
+### Two more, found in review - 26 December 2026
+
+Codex's review found two more early steps in the same two tests. Neither had failed a run.
+
+- **The Test row input's border.** Its container is there before the number input's code has
+  arrived, and the contrast test measured the border at once. With that one file 1.5 s late, it
+  failed with "No bordered element in st-key-triage_row". The test now waits for the input.
+- **Row 2 of the "All" queue.** The review test waited for "No ticket selected", which was on
+  screen before "All" was chosen, so the wait proved nothing. With everything the page sends
+  0.4 s late, the previous table, which has one row, was still there at all four widths when the
+  test clicked on row 2. Only Playwright's retries saved it. The test now waits for the "All"
+  table first, as `open_queue` in `test_busy_console.py` does.
+
+Each of the 19 script files behind the page elements these tests use was then held back for
+1.5 s in turn, at 1440 px. Without the fix, only the number input's file made a test fail; with
+it, the same file passes at all four widths. In every passing run, the contrast test took the
+same 180 measurements as on a normal page.

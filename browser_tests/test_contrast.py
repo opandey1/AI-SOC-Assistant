@@ -94,6 +94,8 @@ def test_rendered_text_and_control_boundaries_meet_wcag_aa(console):
     report.boundary("sidebar text input", sidebar.get_by_test_id("stTextInput"))
     report.boundary("sidebar selectbox", sidebar.get_by_test_id("stSelectbox"))
     report.boundary("source IP input", page.locator(".st-key-triage_source_ip"))
+    # Streamlit loads a number input's code on first use. Until then its container is empty.
+    expect(page.get_by_role("spinbutton", name="Test row", exact=True)).to_be_visible()
     report.boundary("test row input", page.locator(".st-key-triage_row"))
     for group in ("sidebar", "main"):
         scope = sidebar if group == "sidebar" else page.get_by_test_id("stMain")
@@ -139,10 +141,13 @@ def test_rendered_text_and_control_boundaries_meet_wcag_aa(console):
     report.text("review filter", page.locator(f".st-key-review_state {SELECTED_SEGMENT} p"))
     select_ticket(page)
     disposition(page, "False positive")
-    settled(page)
-    report.custom_text("review detail")
     pills = page.locator(".st-key-review_corrected_class")
     dos = pills.get_by_role("radio", name="DOS", exact=True)
+    # The rerun that enables the class buttons takes a moment to start, and nothing is stale
+    # until then, so settled() alone could pass while DOS is still drawn as disabled.
+    expect(dos).to_be_enabled()
+    settled(page)
+    report.custom_text("review detail")
     report.text("corrected class", dos.locator("p"))
     dos.hover()
     report.text("corrected class, hovered", dos.locator("p"))
