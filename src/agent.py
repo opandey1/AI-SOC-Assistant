@@ -308,19 +308,24 @@ def lookup_cve(service_name: str) -> str:
         return f"Failed to retrieve CVE data for {service}. Invalid API response."
 
 
-def initialize_llm(provider: str = "ollama") -> Any:
-    """Initialize the requested chat model provider."""
+def initialize_llm(provider: str = "ollama", *, retry: bool = True) -> Any:
+    """Initialize the requested chat model provider.
 
+    The OpenAI and Anthropic clients send a failed request up to twice more, unless
+    ``retry`` is off. Ollama's client sends each request once.
+    """
+
+    retries = {} if retry else {"max_retries": 0}
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
         model = os.getenv("SOC_ANTHROPIC_MODEL", "claude-sonnet-4-5")
-        return ChatAnthropic(model=model, temperature=0.2)
+        return ChatAnthropic(model=model, temperature=0.2, **retries)
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 
         model = os.getenv("SOC_OPENAI_MODEL", "gpt-4o")
-        return ChatOpenAI(model=model, temperature=0.2)
+        return ChatOpenAI(model=model, temperature=0.2, **retries)
     if provider == "ollama":
         from langchain_ollama import ChatOllama
 
@@ -350,12 +355,14 @@ def build_agent(
     from langchain_core.tools import tool
 
     active_provider = provider or os.getenv("SOC_LLM_PROVIDER", "ollama")
-    llm = initialize_llm(active_provider)
     threat_intel_enabled = (
         _env_enabled("SOC_ENABLE_THREAT_INTEL")
         if enable_threat_intel is None
         else bool(enable_threat_intel)
     )
+    # The limits below count the model's answers and would not see a client's own retries, so
+    # with lookups each request is sent once. Without them the model is asked once per ticket.
+    llm = initialize_llm(active_provider, retry=not threat_intel_enabled)
     tools, limits = [], []
     if threat_intel_enabled:
         tools = [tool(lookup_ip_reputation), tool(lookup_cve)]

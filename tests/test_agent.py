@@ -1,8 +1,11 @@
 """Tests for safe deterministic and LLM-backed ticket generation."""
 
+import json
 import logging
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
+from threading import Thread
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -93,7 +96,7 @@ def test_build_agent_passes_the_system_prompt_to_create_agent(monkeypatch):
     expected_agent = object()
 
     monkeypatch.delenv("SOC_ENABLE_THREAT_INTEL", raising=False)
-    monkeypatch.setattr("src.agent.initialize_llm", lambda provider: fake_llm)
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider, **_: fake_llm)
 
     def fake_create_agent(llm, tools, **kwargs):
         calls.update(llm=llm, tools=tools, kwargs=kwargs)
@@ -137,7 +140,7 @@ def test_pinned_langgraph_runs_a_real_empty_tool_graph_without_network(monkeypat
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content="unused"))])
 
     monkeypatch.delenv("SOC_ENABLE_THREAT_INTEL", raising=False)
-    monkeypatch.setattr("src.agent.initialize_llm", lambda provider: NoNetworkChatModel())
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider, **_: NoNetworkChatModel())
 
     graph = build_agent("ollama")
     when = "2026-12-06T09:00:00+00:00"
@@ -164,7 +167,7 @@ def test_pinned_langgraph_runs_a_real_empty_tool_graph_without_network(monkeypat
 def test_build_agent_only_enables_threat_intelligence_by_explicit_opt_in(monkeypatch):
     calls = {}
     monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", "true")
-    monkeypatch.setattr("src.agent.initialize_llm", lambda provider: object())
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider, **_: object())
 
     def fake_create_agent(llm, tools, **kwargs):
         calls["tools"] = tools
@@ -239,7 +242,7 @@ def _ticket_from(monkeypatch, replies, on_request=lambda run_manager: None):
             return super()._generate(messages, stop, run_manager, **kwargs)
 
     model = ScriptedModel(messages=iter(replies))
-    monkeypatch.setattr("src.agent.initialize_llm", lambda provider: model)
+    monkeypatch.setattr("src.agent.initialize_llm", lambda provider, **_: model)
     ticket = generate_incident_ticket(
         SAMPLE_BUNDLE, src_ip="192.168.1.47", provider="ollama", timestamp=WHEN
     )
@@ -266,6 +269,107 @@ def test_lookups_of_both_kinds_share_one_limit_and_the_draft_is_kept(monkeypatch
     one_by_one = [*(_asks_for("http") for _ in range(5)), AI_TICKET]
     assert _ticket_from(monkeypatch, one_by_one) == (AI_TICKET, 6)
     assert lookups == ["http"] * 4
+
+
+def _cloud_reply(ticket):
+    """A reply that OpenAI's client and Anthropic's can both read: each uses its own fields.
+
+    Without a ticket, it asks for a lookup.
+    """
+
+    call_id, lookup = str(uuid4()), {"service_name": "http"}
+    function = {"name": "lookup_cve", "arguments": json.dumps(lookup)}
+    message = {"role": "assistant", "content": ticket}
+    if ticket is None:
+        message["tool_calls"] = [{"id": call_id, "type": "function", "function": function}]
+        block = {"type": "tool_use", "id": call_id, "name": "lookup_cve", "input": lookup}
+    else:
+        block = {"type": "text", "text": ticket}
+    return {
+        "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+        "type": "message",
+        "role": "assistant",
+        "model": "test-model",
+        "content": [block],
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    }
+
+
+@pytest.fixture
+def cloud_provider(monkeypatch):
+    """A stand-in for OpenAI and Anthropic on this computer, used by their real clients.
+
+    Returns the replies to give, each an HTTP error, a ticket or None, and the requests it got.
+    When the replies run out it asks for a lookup every time.
+    """
+
+    replies, requests = [], []
+
+    class Provider(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            requests.append(self.path)
+            reply = replies.pop(0) if replies else None
+            failed = isinstance(reply, int)
+            body = json.dumps({} if failed else _cloud_reply(reply)).encode()
+            self.send_response(reply if failed else 200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Retry-After-Ms", "1")  # so that a retry does not slow the test
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("OPENAI_API_BASE", f"{address}/v1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_URL", address)
+    yield replies, requests
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize(
+    ("threat_lookups", "answers", "expected_ticket", "expected_requests"),
+    [
+        ("true", [], TEMPLATE_TICKET, 6),
+        # With lookups, a failed request ends the run. A retry would be a seventh request.
+        ("true", [429], TEMPLATE_TICKET, 1),
+        ("true", [None, 500, AI_TICKET], TEMPLATE_TICKET, 2),
+        # Without them the model is asked once, and its client may try that twice more.
+        ("false", [429, 500, AI_TICKET], AI_TICKET, 3),
+        ("false", [429] * 4, TEMPLATE_TICKET, 3),
+    ],
+)
+def test_one_ticket_sends_a_cloud_provider_at_most_six_requests(
+    monkeypatch,
+    lookups,
+    cloud_provider,
+    provider,
+    threat_lookups,
+    answers,
+    expected_ticket,
+    expected_requests,
+):
+    """Counted where they arrive: LangChain's limits do not see the clients' own retries."""
+
+    monkeypatch.setenv("SOC_ENABLE_THREAT_INTEL", threat_lookups)
+    replies, requests = cloud_provider
+    replies += answers
+
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
+    )
+
+    assert (ticket, len(requests)) == (expected_ticket, expected_requests)
+    assert len(lookups) <= 4
 
 
 @pytest.mark.parametrize("prefix", ["LANGSMITH", "LANGCHAIN"])
