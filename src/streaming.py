@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pandas as pd
 
+from src.agent import drop_old_tracing_variables
 from src.ingest import MODEL_INPUT_COLUMNS
 from src.runtime import AnalysisRuntime, ConnectionAnalysis, analyze_raw_connection, jsonable_record
 
@@ -435,6 +436,7 @@ def run(args: argparse.Namespace) -> StreamSummary | int:
 
 def main() -> None:
     args = build_parser().parse_args()
+    drop_old_tracing_variables()
     try:
         result = run(args)
     except KeyboardInterrupt:

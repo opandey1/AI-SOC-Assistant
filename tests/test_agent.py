@@ -1,7 +1,10 @@
 """Tests for safe deterministic and LLM-backed ticket generation."""
 
+import contextlib
+import importlib
 import json
 import logging
+import os
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -15,6 +18,7 @@ from src.agent import (
     SYSTEM_PROMPT,
     _ticket_rejection_reason,
     build_agent,
+    drop_old_tracing_variables,
     generate_incident_ticket,
     lookup_cve,
     lookup_ip_reputation,
@@ -380,7 +384,6 @@ def test_a_tracing_variable_never_uploads_a_ticket_run(monkeypatch, lookups, pre
     from langsmith.utils import get_env_var, tracing_is_enabled
 
     monkeypatch.setenv(f"{prefix}_{name}", "true")
-    # LangChain refuses to run untraced while this one, or LANGCHAIN_TRACING, is set.
     monkeypatch.setenv("LANGCHAIN_HANDLER", "langchain")
     # A closed port on this computer, so that a failure here contacts nobody.
     monkeypatch.setenv("LANGSMITH_ENDPOINT", "http://127.0.0.1:9")
@@ -399,12 +402,46 @@ def test_a_tracing_variable_never_uploads_a_ticket_run(monkeypatch, lookups, pre
     get_env_var.cache_clear()  # LangSmith remembers what it read
     try:
         assert tracing_is_enabled(), "the variable has no effect, so this test shows nothing"
+        drop_old_tracing_variables()  # as the console and the commands do when they start
         ticket, _ = _ticket_from(monkeypatch, [_asks_for("http"), AI_TICKET], on_request)
     finally:
         get_env_var.cache_clear()
 
     assert ticket == AI_TICKET
     assert seen == [("model", False, []), ("lookup", False, []), ("model", False, [])]
+
+
+@pytest.mark.parametrize("variable", ["LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"])
+def test_a_program_that_imports_the_agent_keeps_its_environment(monkeypatch, variable):
+    """LangChain refuses to run untraced while either is set, so the model is never asked."""
+
+    monkeypatch.setenv(variable, "langchain")
+    before = dict(os.environ)
+    assert _ticket_from(monkeypatch, [AI_TICKET]) == (TEMPLATE_TICKET, 0)
+    assert dict(os.environ) == before
+
+
+@pytest.mark.parametrize(
+    ("command", "worker", "arguments"),
+    [("src.pipeline", "run_pipeline", []), ("src.streaming", "run", ["replay"])],
+)
+def test_each_command_drops_the_old_variables_before_it_starts_work(
+    monkeypatch, command, worker, arguments
+):
+    program = importlib.import_module(command)
+    set_at_work = []
+
+    def work(args):
+        set_at_work.extend({"LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"} & set(os.environ))
+        raise KeyboardInterrupt  # nothing more to see
+
+    monkeypatch.setenv("LANGCHAIN_TRACING", "true")
+    monkeypatch.setenv("LANGCHAIN_HANDLER", "langchain")
+    monkeypatch.setattr("sys.argv", [command, *arguments])
+    monkeypatch.setattr(program, worker, work)
+    with contextlib.suppress(KeyboardInterrupt):
+        program.main()
+    assert set_at_work == []
 
 
 def test_source_ip_is_validated_before_spl_or_llm_invocation():

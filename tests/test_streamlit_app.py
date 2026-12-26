@@ -555,10 +555,14 @@ def test_empty_test_dataset_halts_before_runtime_load(triage_runtime):
     triage_runtime.build.assert_not_called()
 
 
-def test_app_starts_without_raising(app_workspace):
+def test_app_starts_without_raising(app_workspace, monkeypatch):
+    monkeypatch.setenv("LANGCHAIN_TRACING", "true")
+    monkeypatch.setenv("LANGCHAIN_HANDLER", "langchain")
     app = _run()
     _assert_clean(app, "initial render")
     assert app.header[0].value == "Connection triage"
+    # Either one would make LangChain refuse to write every AI ticket.
+    assert not {"LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"} & set(os.environ)
 
 
 @pytest.mark.parametrize("workspace", WORKSPACES)

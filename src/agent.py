@@ -818,6 +818,19 @@ def _valid_llm_ticket(
     )
 
 
+def drop_old_tracing_variables() -> None:
+    """Let this process write untraced AI tickets. Only for a program that owns its process.
+
+    While either of these is set, LangChain refuses to run untraced, and every AI ticket would
+    be the template. Removing them affects every thread and later child process, so the console
+    and the commands do it once as they start. ``generate_incident_ticket`` never does: a
+    program that imports it keeps its environment, and gets the template until it unsets them.
+    """
+
+    for variable in ("LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"):
+        os.environ.pop(variable, None)
+
+
 def generate_incident_ticket(
     shap_bundle: dict[str, Any],
     *,
@@ -859,9 +872,7 @@ def generate_incident_ticket(
 
         # With a LangSmith tracing variable set, for any project on this computer, LangChain
         # would upload the whole run, evidence and source IP included, for every provider.
-        # With tracing off, it refuses to run while one of these two older ones is set.
-        for variable in ("LANGCHAIN_TRACING", "LANGCHAIN_HANDLER"):
-            os.environ.pop(variable, None)
+        # This holds for this run only, not for the rest of the process.
         with tracing_context(enabled=False):
             agent = agent_executor or build_agent(active_provider)
             result = agent.invoke({"messages": [("user", message)]})

@@ -172,7 +172,10 @@ def run_pipeline(args: argparse.Namespace) -> str:
 
 
 def main() -> None:
+    from src.agent import drop_old_tracing_variables
+
     args = build_parser().parse_args()
+    drop_old_tracing_variables()
     ticket = run_pipeline(args)
     print("\n=== SOC Incident Ticket ===\n")
     print(ticket)

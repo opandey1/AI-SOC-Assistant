@@ -27,7 +27,7 @@ if ENVIRONMENT_PROBLEM:
 import pandas as pd
 
 from src import ui
-from src.agent import normalize_source_ip
+from src.agent import drop_old_tracing_variables, normalize_source_ip
 from src.console_operation import Operation, OperationContext, Request, Training, Triage
 from src.feedback import CORRECTABLE_CLASSES, REVIEW_DISPOSITIONS, FeedbackStore, StoredTicket
 from src.governance_errors import GovernanceError, GovernanceReason
@@ -58,6 +58,8 @@ DEFAULT_MODEL = PROJECT_ROOT / "models" / "soc_model.joblib"
 REGISTRY_ROOT = Path(os.environ.get("SOC_MODEL_REGISTRY", PROJECT_ROOT / "models" / "registry"))
 LOGGER = logging.getLogger(__name__)
 WORKSPACES = ("Triage", "Review queue", "Model")
+
+drop_old_tracing_variables()  # this server process is the console's own
 
 GOVERNANCE_ERROR_MESSAGES = {
     GovernanceReason.REGISTRY_NOT_INITIALIZED: "No candidate registry exists yet. Train a candidate first.",
