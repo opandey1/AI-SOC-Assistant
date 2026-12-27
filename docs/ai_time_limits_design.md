@@ -100,12 +100,17 @@ graphics chip not used):
 In the first run, 27.7 seconds passed before the first word. After it, no pause was longer
 than 0.24 seconds.
 
-The app refused all five drafts, so none of these waits gave an AI ticket. In the two that
-were looked at, the model had left the numbers out of the section titles. That is a
-separate problem, and does not change the times.
+The app refused all five drafts, so none of these waits gave an AI ticket. That is a
+separate problem, tracked as F11. Its fix makes the prompt longer, so tickets will take
+longer than in this table.
 
-Not measured: Mistral, the app's default model, which is not on this computer, and OpenAI
-and Anthropic, which need a key and would receive the data. Their limits are a judgement.
+**Several at once are much slower.** In trial runs for F11 with Mistral, the app's default
+model, 16 tickets took 205 to 513 seconds each, four at a time. The computer was the same,
+but it was busy with tests as well, so these times are too high.
+
+Still missing are times for Mistral with one ticket at a time, and for OpenAI and
+Anthropic, which need a key and would receive the data. The limits for those two are a
+judgement.
 
 ## Design
 
@@ -116,9 +121,9 @@ and Anthropic, which need a key and would receive the data. Their limits are a j
   OpenAI's and Anthropic's clients use the same value by default. A proxy that takes the
   connection but does not answer is stopped only by the limit for the AI's answer.
 - **One answer: 60 or 300 seconds.** This is the total, with the client's retries and the
-  waits between them. For Ollama it is three times the slowest ticket above. A slower
-  computer may need more, and so may several people who share one Ollama server: the time
-  a request waits there behind others counts too.
+  waits between them. For Ollama it is three times the slowest ticket in the table above.
+  A slower computer may need more, and so may several people who share one Ollama server:
+  the time a request waits there behind others counts too.
 - **A whole ticket.** With lookups off there is only one answer, so its limit is the
   ticket's. With lookups on, the AI may take up to six turns, and the ticket gets twice as
   long as one answer.
@@ -397,16 +402,17 @@ One branch, after F9 is merged: the code, its tests, `requirements.in` with its 
 so reverting the merge undoes it.
 
 Before the merge, Mistral has to be measured: a first and a later ticket, on the computer
-that will run it and with nothing else running. That needs a download of about 4 GB, which
-the owner has to allow. The values in the table are settled only then.
+that will run it, with nothing else running, and with the longer prompt from F11. The owner
+has allowed the download for F11, so both can be done together. The limits in the table are
+settled only then.
 
 ## Decisions
 
 For the owner. The recommendations follow the first review:
 
 - **D1 The values.** Those in the table, as provisional defaults until Mistral has been
-  measured. Shorter ones give the template sooner, but cut off slow computers and slow
-  models.
+  measured. If it needs more than half of Ollama's 300 seconds, they go up. Shorter ones
+  give the template sooner, but cut off slow computers and slow models.
 - **D2 The method.** Option F2, about 240 more lines in `src/agent.py`. Not option C, whose
   requests go on after the limit.
 - **D3 Retries.** Keep the clients' own: at most two more, only with lookups off, and only
