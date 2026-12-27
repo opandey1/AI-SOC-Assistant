@@ -307,12 +307,25 @@ def _ai_reply(ticket):
 
 
 @pytest.fixture
-def ai_server(monkeypatch):
+def no_settings(monkeypatch):
+    """Hide this computer's settings from the AI clients, except what the system itself needs.
+
+    They can change the model, address, path, keys, headers, proxy and trusted certificates of a
+    request. New versions of the clients read more of them, so no list of names would be complete.
+    """
+
+    for name in set(os.environ) - {"HOME", "PATH", "SYSTEMROOT", "TEMP", "TMP", "USERPROFILE"}:
+        monkeypatch.delenv(name)
+
+
+@pytest.fixture
+def ai_server(monkeypatch, no_settings):
     """A stand-in for OpenAI, Anthropic and Ollama on this computer, used by their real clients.
 
     Returns the replies to give, each an HTTP status, a ticket or None, and the requests it got.
     When the replies run out it asks for a lookup every time. A redirect leads back to it. It
-    refuses a request that carries anything but its provider's one key, or any key for Ollama.
+    refuses a request on any other path than the three below, and one that carries anything but
+    its provider's one key, or any key for Ollama.
     """
 
     replies, requests = [], []
@@ -332,7 +345,7 @@ def ai_server(monkeypatch):
                 for name in ("Authorization", "X-Api-Key")
                 for value in self.headers.get_all(name, [])
             ]
-            if sent != keys.get(self.path, sent):  # no test expects a request on another path
+            if sent != keys.get(self.path):  # another path has no right key
                 reply = 401
             failed = isinstance(reply, int)
             body = json.dumps({} if failed else _ai_reply(reply)).encode()
@@ -351,11 +364,7 @@ def ai_server(monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
     Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
-    # The clients also take headers, a proxy and, for Ollama, a key from this computer's settings.
-    for name in list(os.environ):
-        if name.startswith(("OPENAI_", "ANTHROPIC_", "OLLAMA_")):
-            monkeypatch.delenv(name)
-    monkeypatch.setenv("no_proxy", "127.0.0.1")  # where both exist, this one beats NO_PROXY
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")  # a system can have a proxy without a variable
     monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
     monkeypatch.setenv("OPENAI_API_BASE", f"{address}/v1")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test-key")
@@ -492,14 +501,14 @@ def test_langsmiths_gateway_never_gets_a_prompt(monkeypatch, ai_server, provider
 
 
 @pytest.mark.parametrize("gateway", ["true", "https://gateway.example"])
-def test_without_an_address_a_cloud_client_uses_its_providers_own(monkeypatch, gateway):
+def test_without_an_address_a_cloud_client_uses_its_providers_own(
+    monkeypatch, no_settings, gateway
+):
     """Compared with the address that each client has by itself. Nothing is sent."""
 
     from anthropic import Anthropic
     from openai import OpenAI
 
-    for variable in (*ADDRESS_VARIABLES["openai"], *ADDRESS_VARIABLES["anthropic"]):
-        monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
     monkeypatch.setenv("LANGSMITH_GATEWAY", gateway)
