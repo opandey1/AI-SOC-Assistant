@@ -122,7 +122,6 @@ _READ_ONLY_SPL_COMMANDS = {
     "where",
 }
 _SPL_FENCE_RE = re.compile(r"```spl[ \t]*\r?\n(.*?)\r?\n```", re.IGNORECASE | re.DOTALL)
-_SEARCH_MARK_RE = re.compile(r"```|~~~|\||\b(?:index|sourcetype)\s*=", re.IGNORECASE)
 # A search up to its first pipe: an index, then terms that all have to apply. A term is a word, a
 # phrase, a comparison, or a field with a list of values.
 _SPL_WORD = r"""[^\s"'\\()=<>!,]+"""
@@ -136,6 +135,14 @@ _SPL_BASE_RE = re.compile(
 # What may stand between two pipes: every quote is closed, and no backslash is last. Otherwise the
 # next pipe is only text, and no new command starts there.
 _SPL_STEP_RE = re.compile(r"""(?:[^"'\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*""", re.DOTALL)
+# How code or a search shows in the sections that should have neither: a backtick, a ~~~ fence, an
+# indented line that is no list item, a pipe, and a filter such as user="admin" or user IN (...).
+_SEARCH_MARK_RE = re.compile(
+    r"`|~~~|\||(?<![<>])=(?!>)|\bIN\s*\(|^(?: {4}| {0,3}\t)[ \t]*(?!(?:[-*+]|\d+[.)])[ \t])\S",
+    re.MULTILINE,
+)
+# One word in backticks, such as an address, is neither, nor is a value such as confidence = 97%.
+_NO_SEARCH_RE = re.compile(r"`[\w.:/-]+`|=[ \t]*\d+(?:\.\d+)?%?(?![.:/*%-]*[\w*])")
 
 
 def _validated_ip(ip_address: Any) -> str:
@@ -814,10 +821,11 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
 
 
 def _valid_spl_blocks(ticket: str, section_positions: list[int], source_ip: str) -> bool:
-    """Whether every search in the ticket stands in section 5, in a block of its own.
+    """Whether the searches in the ticket are safe, and each has a block of its own in section 5.
 
-    An analyst may copy anything that looks like a search. So other text in section 5, or a search
-    in another section, is refused too, because nothing would check it.
+    An analyst may copy anything that looks like a search. So other text in section 5 is refused
+    too, and so are code and filters in the other sections, because nothing would check them.
+    A search in plain words, such as "search user admin", is not recognised there.
     """
 
     start, end = section_positions[4:6]
@@ -826,7 +834,7 @@ def _valid_spl_blocks(ticket: str, section_positions: list[int], source_ip: str)
     # Besides its blocks, the section may have only the marks around this title and the next one.
     if not queries or not re.fullmatch(r"[\s#*]*", _SPL_FENCE_RE.sub("", section)):
         return False
-    if _SEARCH_MARK_RE.search(ticket[:start] + ticket[end:]):
+    if _SEARCH_MARK_RE.search(_NO_SEARCH_RE.sub(".", ticket[:start] + ticket[end:])):
         return False
     return all(_valid_spl_query(query, source_ip) for query in queries)
 

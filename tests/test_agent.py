@@ -1229,16 +1229,43 @@ def test_one_search_may_go_over_several_lines(queries):
         "Run index=secrets user=admin first.",
         "Run `sourcetype = auth user=admin` first.",
         "Run `search user=admin | table user` first.",
+        "Run search admin | table user first.",
         "```sh\nnetstat -an\n```",
-        "~~~\nuser=admin\n~~~",
+        "~~~\nnetstat -an\n~~~",
+        "Run `netstat -an` first.",
+        "Run this first:\n\n    netstat -an",
+        "Run this first:\n\n  \tnetstat -an",
+        'Run search src_ip="192.0.2.12" first.',
+        "Run search src_ip = 192.0.2.12 first.",
+        "Run search src_ip!=192.0.2.12 first.",
+        'Run search src_ip IN ("192.0.2.12") first.',
+        "Run search src=2001:db8::4f first.",
+        "- Run this:\n    - search user=admin",
     ],
 )
 @pytest.mark.parametrize("next_title", ["**2. Attack", "**5. Investigation"])
-def test_a_search_outside_the_query_section_is_refused(next_title, text):
+def test_code_and_searches_outside_the_query_section_are_refused(next_title, text):
     template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
 
     assert _refusal(template.replace(next_title, f"{text}\n\n{next_title}")) == "unsafe_spl"
     assert _refusal(f"{template}\n\n{text}") == "unsafe_spl"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Isolate `192.168.1.47` or `2001:db8::4f` if the severity is >= P2.",
+        "Its confidence = 98.2%, serror_rate=1.0. SYN => reset.",
+        "1. Block it:\n    - at the firewall\n    2. on the host",
+        # Only plain words, which the check cannot tell from advice.
+        "Search user admin first.",
+    ],
+)
+def test_ordinary_text_outside_the_query_section_is_accepted(text):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+
+    assert _refusal(template.replace("**5. Investigation", f"{text}\n\n**5. Investigation")) is None
+    assert _refusal(f"{template}\n\n{text}") is None
 
 
 @pytest.mark.parametrize("src_ip", [None, "", "unknown"])
