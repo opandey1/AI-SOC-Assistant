@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import re
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -1013,6 +1014,11 @@ def test_provider_failure_is_logged_before_falling_back(caplog):
     assert "RuntimeError" in caplog.text
 
 
+def _with_two_titles_swapped(ticket):
+    steps, escalation = "4. Immediate Containment Steps", "6. Escalation Recommendation"
+    return ticket.replace(steps, "?").replace(escalation, steps).replace("?", escalation)
+
+
 @pytest.mark.parametrize(
     "mutate,expected_reason",
     [
@@ -1023,6 +1029,7 @@ def test_provider_failure_is_logged_before_falling_back(caplog):
         (lambda t: t.replace("**1. Incident", "**Incident"), "missing_section"),
         (lambda t: t.replace("```spl", "```sql"), "unsafe_spl"),
         (lambda t: t.replace("src_ip=", "source_ip="), "unsafe_spl"),
+        (_with_two_titles_swapped, "sections_out_of_order"),
         (lambda t: t + "\n\n" + t, "duplicate_section"),
         (lambda t: t.replace("| stats count", "| delete"), "unsafe_spl"),
         (lambda t: t.replace("Type: dos", "Type: normal"), "section_2_body_mismatch"),
@@ -1238,6 +1245,118 @@ def test_a_draft_that_does_what_the_message_says_is_accepted(source_ip):
     assert "Written by the test model." in ticket
     for prompt in (SYSTEM_PROMPT, model.message):
         assert [line for line in prompt.splitlines() if line.startswith("**")] == title_lines
+
+
+def _with(old, new):
+    return lambda ticket: ticket.replace(old, new)
+
+
+def _without_evidence_line(number):
+    def change(ticket):
+        start, end = (ticket.index(REQUIRED_SECTIONS[section]) for section in (2, 3))
+        lines = [line for line in ticket[start:end].splitlines() if line.startswith("- ")]
+        return ticket.replace(f"{lines[number]}\n", "")
+
+    return change
+
+
+# What the prompt demands and the check enforces, with drafts that do something else.
+ENFORCED = {
+    "these six sections, in this order": [_with_two_titles_swapped],
+    "Copy each title line exactly as shown": [
+        _with("**1. Incident", "**Incident"),
+        _with("6. Escalation Recommendation", "6. Escalation recommendation"),
+    ],
+    "the validated Classification text, copied word for word": [_with("Type: dos", "Type: DoS")],
+    "Evidence text, copied word for word from its first line to its last, with nothing added": [
+        _with("- flag_S0", "- The flag_S0"),
+        _with("- flag_S0", "These features stand out:\n- flag_S0"),
+        _without_evidence_line(0),
+        _without_evidence_line(-1),
+    ],
+    "Put each query in a code block of its own that opens with ```spl": [
+        _with("```spl", "```sql"),
+        _with("```spl", "```"),
+        _with("```\n\n```spl\n", ""),
+        lambda ticket: re.sub("```spl.*?```", "", ticket, flags=re.DOTALL),
+    ],
+    "with no text around the blocks": [
+        _with("```spl", "Firewall events:\n```spl"),
+        _with("```\n\n**6.", "```\nThen look at the results.\n\n**6."),
+    ],
+    "nor a query, a code block or a | outside section 5": [
+        _with("P2 -", "Search index=network.\nP2 -"),
+        _with("P2 -", "Search sourcetype=ids.\nP2 -"),
+        _with("P2 -", "```\nnetstat -an\n```\nP2 -"),
+        _with("P2 -", "P2 | P3 -"),
+    ],
+    "Start each query with index= and the full name of one index, without wildcards": [
+        _with("index=network ", ""),
+        _with("index=network", "index=*"),
+        _with("index=network", "index=net*"),
+        _with("index=network", "index IN (network, dns)"),
+    ],
+    'put src_ip="<source IP>" before the first |': [
+        _with("src_ip=", "source_ip="),
+        _with("192.168.1.47", "203.0.113.9"),
+        _with(QUERY.split()[1], ""),
+        _with(QUERY.split()[1] + " earliest=-24h", f"earliest=-24h\n| search {QUERY.split()[1]}"),
+    ],
+    "Start each further line of a query with |": [
+        _with("| stats", "stats"),
+        _with("\n| table", "\nindex=dns\n| table"),
+    ],
+    "After a |, use only these commands": [
+        _with("| stats", "| delete"),
+        _with("| table", "| makeresults"),
+    ],
+    "Do not use OR, NOT, macros, $ tokens, subsearches in [ ], semicolons or a | inside quotes": [
+        _with(" earliest", " OR earliest"),
+        _with(" earliest", " NOT earliest"),
+        *(_with("| stats count", f"| stats count {mark}") for mark in "`$[];"),
+        _with("| stats count", '| search app="a|b"'),
+    ],
+    "NEVER print raw mathematical shap_value floats, nor the name shap_value or SHAP value": [
+        _with("P2 -", "Its shap_value is high.\nP2 -"),
+        _with("P2 -", "Its SHAP value is high.\nP2 -"),
+        _with("P2 -", "It added 0.123456789.\nP2 -"),
+    ],
+    "output only the incident ticket": [lambda ticket: f"Here is the ticket.\n{ticket}"],
+}
+
+
+@pytest.mark.parametrize("demand", ENFORCED)
+def test_the_check_enforces_what_the_prompt_demands(demand):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+
+    assert demand in " ".join(SYSTEM_PROMPT.split())
+    assert _refusal(template) is None
+    for number, change in enumerate(ENFORCED[demand]):
+        draft = change(template)
+        assert draft != template and _refusal(draft), f"draft {number}"
+
+
+@pytest.mark.parametrize("number", [1, 4])
+def test_the_number_of_queries_is_only_advice(number):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    queries = "\n\n".join([f"```spl\n{QUERY}\n```"] * number)
+    draft = re.sub("```spl.*```", queries, template, flags=re.DOTALL)
+
+    assert "queries that follow the query rules below; two or three are enough" in SYSTEM_PROMPT
+    assert draft.count("```spl") == number
+    assert _refusal(draft) is None
+
+
+@pytest.mark.parametrize("word", ["OR", "NOT"])
+def test_or_and_not_after_the_first_pipe_are_only_advised_against(word):
+    # They choose among events that the source address has limited already.
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    step = f'| search app="a" {word} app="b"\n| stats count'
+    draft = template.replace("| stats count", step)
+
+    assert "Do not use OR, NOT" in SYSTEM_PROMPT
+    assert step in draft
+    assert _refusal(draft) is None
 
 
 def test_the_prompt_names_only_commands_that_the_check_accepts():

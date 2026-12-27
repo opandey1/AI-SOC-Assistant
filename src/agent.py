@@ -108,19 +108,26 @@ _SPL_INDEX_SOURCE_RE = re.compile(
 
 # The prompt tells the AI what its draft is checked for (``_ticket_rejection_reason``). The titles
 # and the commands come from the lists above, which that check uses, so the two cannot differ.
+# Nothing checks this advice: how many sentences, steps and queries there are, what sections 1, 4
+# and 6 say, and that a query has no OR or NOT after its first | either (there they can only narrow
+# the results). Try every new wording with a small model: even a sentence that looks harmless can
+# make it leave out a line or a whole section.
 _TITLE_LINES = tuple(f"**{title}**" for title in REQUIRED_SECTIONS)  # bold, as in the template
 _SECTION_GUIDANCE = (
     "2-3 sentences: what happened, severity",
     "the validated Classification text, copied word for word, with nothing added",
-    "the validated Evidence text, copied word for word, with no introduction or explanation added",
+    "the validated Evidence text, copied word for word from its first line to its last, "
+    "with nothing added",
     "numbered, actionable",
-    "1 to 3 exact, executable Splunk SPL queries that follow the query rules below",
+    "exact, executable Splunk SPL queries that follow the query rules below; "
+    "two or three are enough",
     "P1/P2/P3 with rationale",
 )
 _TICKET_OUTLINE = "\n\n".join(
     f"{title_line}\n({guidance})"
     for title_line, guidance in zip(_TITLE_LINES, _SECTION_GUIDANCE, strict=True)
 )
+_COMMAND_LIST = ", ".join(sorted(_READ_ONLY_SPL_COMMANDS))
 
 SYSTEM_PROMPT = f"""You are a Tier-2 SOC analyst assistant.
 Produce a professional incident ticket with these six sections, in this order. Copy each title
@@ -129,10 +136,11 @@ line exactly as shown, with its number and asterisks. Below it, write what the b
 {_TICKET_OUTLINE}
 
 QUERY RULES:
-- Put each query in a code block of its own that opens with ```spl.
-- Start each query with index= and put src_ip="<source IP>" before the first |.
-- After a |, use only these commands: {", ".join(sorted(_READ_ONLY_SPL_COMMANDS))}.
-- Do not use OR, NOT, macros, $ tokens, subsearches in [ ] or semicolons.
+- Put each query in a code block of its own that opens with ```spl, with no text around the blocks.
+- Start each query with index= and the full name of one index, without wildcards, and put
+  src_ip="<source IP>" before the first |.
+- Start each further line of a query with |. After a |, use only these commands: {_COMMAND_LIST}.
+- Do not use OR, NOT, macros, $ tokens, subsearches in [ ], semicolons or a | inside quotes.
 
 CRITICAL INSTRUCTIONS:
 - Do NOT invent evidence not in the supplied analysis bundle.
@@ -143,9 +151,10 @@ CRITICAL INSTRUCTIONS:
 - Only Random Forest assigns an attack family. Isolation Forest supplies anomaly risk, and
   fused_confidence is anomaly confidence rather than attack-family confidence.
 - Copy the supplied validated Classification and Evidence section bodies verbatim.
-- NEVER print raw mathematical shap_value floats.
+- NEVER print raw mathematical shap_value floats, nor the name shap_value or SHAP value.
 - You must output only the incident ticket.
-- Do NOT output Python code, scripts, or conversational filler.
+- Do NOT output Python code, scripts, or conversational filler, nor a query, a code block or a |
+  outside section 5.
 - End your response immediately after the Escalation Recommendation.
 """
 
