@@ -1392,68 +1392,179 @@ def _without_evidence_line(number):
     return change
 
 
-# What the prompt demands and the check enforces, with drafts that do something else.
+def _with_number_of_queries(number):
+    queries = "\n\n".join([f"```spl\n{QUERY}\n```"] * number)
+    return lambda ticket: re.sub("```spl.*```", queries, ticket, flags=re.DOTALL)
+
+
+# What the prompt demands and the check enforces. Each reason comes with drafts that are refused for
+# it. Under None are drafts much like them that do what is demanded, and are accepted.
 ENFORCED = {
-    "these six sections, in this order": [_with_two_titles_swapped],
-    "Copy each title line exactly as shown": [
-        _with("**1. Incident", "**Incident"),
-        _with("6. Escalation Recommendation", "6. Escalation recommendation"),
+    "these six sections, in this order": {
+        "missing_section": [_with("6. Escalation Recommendation", "6. Wrap Up")],
+        "duplicate_section": [_with("P2 -", "See 1. Incident Summary.\nP2 -")],
+        "sections_out_of_order": [_with_two_titles_swapped],
+        None: [_with("P2 -", "See the summary.\nP2 -")],
+    },
+    "Copy each title line exactly as shown, with its number": {
+        "missing_section": [
+            _with("**1. Incident", "**Incident"),
+            _with("6. Escalation Recommendation", "6. Escalation recommendation"),
+        ],
+        "section_2_body_mismatch": [_with("Classification**", "Classification** (dos)")],
+        "section_3_body_mismatch": [_with("Evidence**", "Evidence** (SHAP)")],
+        "unsafe_spl": [_with("Queries**", "Queries** (Splunk)")],
+    },
+    "the validated Classification text, copied word for word, with nothing added": {
+        "section_2_body_mismatch": [
+            _with("Type: dos", "Type: DoS"),
+            _with("- Type: dos", "- Type: dos\n- Severity: high"),
+        ],
+        None: [_with("- Type: dos\n", "\n  - Type: dos\n\n")],
+    },
+    "Evidence text, copied word for word from its first line to its last, with nothing added": {
+        "section_3_body_mismatch": [
+            _with("- flag_S0", "- The flag_S0"),
+            _with("- flag_S0", "These features stand out:\n- flag_S0"),
+            _without_evidence_line(0),
+            _without_evidence_line(-1),
+        ],
+        None: [_with("- flag_S0", "\n  - flag_S0")],
+    },
+    "Put each query in a code block of its own that opens with ```spl": {
+        "unsafe_spl": [
+            _with("```spl", "```sql"),
+            _with("```spl", "```"),
+            _with("```\n\n```spl\n", ""),
+        ],
+        None: [_with("```spl", "```SPL")],
+    },
+    "exact, executable Splunk SPL queries": {
+        "unsafe_spl": [_with_number_of_queries(0)],
+        None: [_with_number_of_queries(1)],
+    },
+    "with no text around the blocks": {
+        "unsafe_spl": [
+            _with("```spl", "Firewall events:\n```spl"),
+            _with("```\n\n**6.", "```\nThen look at the results.\n\n**6."),
+        ],
+        None: [_with("```\n\n```spl", "```\n```spl")],
+    },
+    "nor a query, a code block or a | outside section 5": {
+        "unsafe_spl": [
+            _with("P2 -", "Search index=network.\nP2 -"),
+            _with("P2 -", 'Search src_ip="203.0.113.9".\nP2 -'),
+            _with("P2 -", "```\nnetstat -an\n```\nP2 -"),
+            _with("P2 -", "Run this:\n\n    netstat -an\n\nP2 -"),
+            _with("P2 -", "Run `netstat -an`.\nP2 -"),
+            _with("P2 -", "P2 | P3 -"),
+        ],
+        None: [
+            _with("P2 -", "Search the index network for 203.0.113.9.\nP2 -"),
+            _with("P2 -", "Run netstat -an.\nP2 -"),
+            _with("P2 -", "Isolate `192.168.1.47` (confidence = 97%).\nP2 -"),
+            _with("P2 -", "P2 / P3 -"),
+        ],
+    },
+    "Start each query with index= and the full name of one index, without wildcards": {
+        "unsafe_spl": [
+            _with("index=network ", ""),
+            _with("index=network", "index=*"),
+            _with("index=network", "index=net*"),
+            _with("index=network", "index IN (network, dns)"),
+            _with(" earliest", " index=* earliest"),
+            _with(" earliest", " index=dns earliest"),
+        ],
+        None: [
+            _with("index=network", 'index = "network"'),
+            _with(" earliest", " host=* earliest"),
+        ],
+    },
+    'put src_ip="<source IP>" before the first |': {
+        "unsafe_spl": [
+            _with("src_ip=", "source_ip="),
+            _with("src_ip=", "dest.src_ip="),
+            _with(SOURCE, 'src_ip="203.0.113.9"'),
+            _with(f" {SOURCE}", ""),
+            _with(f"{SOURCE} earliest=-24h", f"earliest=-24h\n| search {SOURCE}"),
+            _with(" earliest", ' src_ip="203.0.113.9" earliest'),
+        ],
+        None: [
+            _with(f"{SOURCE} earliest=-24h", 'earliest=-24h src_ip = "192.168.1.47"'),
+            _with(" earliest", ' dest_ip="203.0.113.9" earliest'),
+        ],
+    },
+    "Start each further line of a query with |": {
+        "unsafe_spl": [
+            _with("\n| table", "\nuser=admin\n| table"),
+            _with("\n| table", "\n| table user\nwhere user=admin\n| table"),
+        ],
+        None: [
+            _with("\n| table", " user=admin | table"),
+            _with("\n| table", "\n| table user\n| where user=admin\n| table"),
+        ],
+    },
+    "After a |, use only these commands": {
+        "unsafe_spl": [_with("| stats", "| delete"), _with("| table", "| makeresults")],
+        None: [_with("| stats", "| STATS")],
+    },
+    "Do not use OR, NOT, macros, $ tokens, subsearches in [ ], semicolons or a | inside quotes": {
+        "unsafe_spl": [
+            _with(" earliest", " OR earliest"),
+            _with(" earliest", " NOT earliest"),
+            *(_with("| stats count", f"| stats count {mark}") for mark in "`$[];"),
+            _with(" earliest", ' app="a|stats b" earliest'),
+            _with("| stats count", '| search app="a|stats b"\n| stats count'),
+        ],
+        None: [
+            _with(" earliest", " AND earliest"),
+            _with(" earliest", ' app="a stats b" earliest'),
+            _with("| stats count", '| search app="a stats b"\n| stats count'),
+        ],
+    },
+    "NEVER print raw mathematical shap_value floats, nor the name shap_value or SHAP value": {
+        "raw_shap_reference": [
+            _with("P2 -", "Its shap_value is high.\nP2 -"),
+            _with("P2 -", "Its SHAP value is high.\nP2 -"),
+        ],
+        "raw_shap_value_leak": [_with("P2 -", "It added 0.123456789.\nP2 -")],
+        None: [_with("P2 -", "SHAP values rank it first. It added 0.12.\nP2 -")],
+    },
+    "output only the incident ticket": {
+        "preamble_before_first_section": [lambda ticket: f"Here is the ticket.\n{ticket}"],
+        None: [lambda ticket: f"\n{ticket}\n"],
+    },
+}
+
+# What the prompt asks for and the check does not enforce. These drafts do something else, and are
+# accepted. Where a demand is in both tables, only part of it is enforced.
+NOT_ENFORCED = {
+    "with its number and asterisks": [
+        _with("**", ""),
+        _with("**6. Escalation", "## **6. Escalation"),
+        # After titles 2, 3 and 5, the check does not allow such a remark.
+        _with("Summary**", "Summary** (new)"),
+        _with("Steps**", "Steps** (new)"),
+        _with("Recommendation**", "Recommendation** (new)"),
     ],
-    "the validated Classification text, copied word for word": [_with("Type: dos", "Type: DoS")],
-    "Evidence text, copied word for word from its first line to its last, with nothing added": [
-        _with("- flag_S0", "- The flag_S0"),
-        _with("- flag_S0", "These features stand out:\n- flag_S0"),
-        _without_evidence_line(0),
-        _without_evidence_line(-1),
+    "2-3 sentences: what happened, severity": [
+        _with("Connection telemetry", "Look at this. And this. And this. Connection telemetry")
     ],
-    "Put each query in a code block of its own that opens with ```spl": [
-        _with("```spl", "```sql"),
-        _with("```spl", "```"),
-        _with("```\n\n```spl\n", ""),
-        lambda ticket: re.sub("```spl.*?```", "", ticket, flags=re.DOTALL),
+    "numbered, actionable": [_with("2. Review", "- Review")],
+    "two or three are enough": [_with_number_of_queries(1), _with_number_of_queries(4)],
+    "P1/P2/P3 with rationale": [_with("P2 -", "High -")],
+    "Start each query with index=": [_with("index=", "search index=")],
+    "Start each further line of a query with |": [_with("\n| ", " |\n")],
+    # After the first |, they choose among events that the source address has limited already.
+    "Do not use OR, NOT": [
+        _with("| stats count", '| search app="a" OR app="b"\n| stats count'),
+        _with("| stats count", '| search NOT app="a"\n| stats count'),
     ],
-    "with no text around the blocks": [
-        _with("```spl", "Firewall events:\n```spl"),
-        _with("```\n\n**6.", "```\nThen look at the results.\n\n**6."),
+    "End your response immediately after the Escalation Recommendation": [
+        lambda ticket: f"{ticket}\n\nLet me know if you need more."
     ],
-    "nor a query, a code block or a | outside section 5": [
-        _with("P2 -", "Search index=network.\nP2 -"),
-        _with("P2 -", "Search sourcetype=ids.\nP2 -"),
-        _with("P2 -", "```\nnetstat -an\n```\nP2 -"),
-        _with("P2 -", "P2 | P3 -"),
-    ],
-    "Start each query with index= and the full name of one index, without wildcards": [
-        _with("index=network ", ""),
-        _with("index=network", "index=*"),
-        _with("index=network", "index=net*"),
-        _with("index=network", "index IN (network, dns)"),
-    ],
-    'put src_ip="<source IP>" before the first |': [
-        _with("src_ip=", "source_ip="),
-        _with("192.168.1.47", "203.0.113.9"),
-        _with(QUERY.split()[1], ""),
-        _with(QUERY.split()[1] + " earliest=-24h", f"earliest=-24h\n| search {QUERY.split()[1]}"),
-    ],
-    "Start each further line of a query with |": [
-        _with("| stats", "stats"),
-        _with("\n| table", "\nindex=dns\n| table"),
-    ],
-    "After a |, use only these commands": [
-        _with("| stats", "| delete"),
-        _with("| table", "| makeresults"),
-    ],
-    "Do not use OR, NOT, macros, $ tokens, subsearches in [ ], semicolons or a | inside quotes": [
-        _with(" earliest", " OR earliest"),
-        _with(" earliest", " NOT earliest"),
-        *(_with("| stats count", f"| stats count {mark}") for mark in "`$[];"),
-        _with("| stats count", '| search app="a|b"'),
-    ],
-    "NEVER print raw mathematical shap_value floats, nor the name shap_value or SHAP value": [
-        _with("P2 -", "Its shap_value is high.\nP2 -"),
-        _with("P2 -", "Its SHAP value is high.\nP2 -"),
-        _with("P2 -", "It added 0.123456789.\nP2 -"),
-    ],
-    "output only the incident ticket": [lambda ticket: f"Here is the ticket.\n{ticket}"],
+    # Nothing compares what a draft says with what happened. The app has blocked nothing.
+    "Do NOT invent evidence": [_with("P2 -", "The source has already been blocked.\nP2 -")],
 }
 
 
@@ -1462,33 +1573,20 @@ def test_the_check_enforces_what_the_prompt_demands(demand):
     template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
 
     assert demand in " ".join(SYSTEM_PROMPT.split())
-    assert _refusal(template) is None
-    for number, change in enumerate(ENFORCED[demand]):
+    for reason, changes in ENFORCED[demand].items():
+        for number, change in enumerate(changes):
+            draft = change(template)
+            assert draft != template and _refusal(draft) == reason, f"{reason}: draft {number}"
+
+
+@pytest.mark.parametrize("wish", NOT_ENFORCED)
+def test_the_check_does_not_enforce_all_that_the_prompt_asks_for(wish):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+
+    assert wish in " ".join(SYSTEM_PROMPT.split())
+    for number, change in enumerate(NOT_ENFORCED[wish]):
         draft = change(template)
-        assert draft != template and _refusal(draft), f"draft {number}"
-
-
-@pytest.mark.parametrize("number", [1, 4])
-def test_the_number_of_queries_is_only_advice(number):
-    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
-    queries = "\n\n".join([f"```spl\n{QUERY}\n```"] * number)
-    draft = re.sub("```spl.*```", queries, template, flags=re.DOTALL)
-
-    assert "queries that follow the query rules below; two or three are enough" in SYSTEM_PROMPT
-    assert draft.count("```spl") == number
-    assert _refusal(draft) is None
-
-
-@pytest.mark.parametrize("word", ["OR", "NOT"])
-def test_or_and_not_after_the_first_pipe_are_only_advised_against(word):
-    # They choose among events that the source address has limited already.
-    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
-    step = f'| search app="a" {word} app="b"\n| stats count'
-    draft = template.replace("| stats count", step)
-
-    assert "Do not use OR, NOT" in SYSTEM_PROMPT
-    assert step in draft
-    assert _refusal(draft) is None
+        assert draft != template and _refusal(draft) is None, f"draft {number}"
 
 
 def test_the_prompt_names_only_commands_that_the_check_accepts():

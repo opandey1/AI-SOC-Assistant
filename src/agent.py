@@ -124,10 +124,13 @@ _NO_SEARCH_RE = re.compile(r"`[\w.:/-]+`|=[ \t]*\d+(?:\.\d+)?%?(?![.:/*%-]*[\w*]
 
 # The prompt tells the AI what its draft is checked for (``_ticket_rejection_reason``). The titles
 # and the commands come from the lists above, which that check uses, so the two cannot differ.
-# Nothing checks this advice: how many sentences, steps and queries there are, what sections 1, 4
-# and 6 say, and that a query has no OR or NOT after its first | either (there they can only narrow
-# the results). Try every new wording with a small model: even a sentence that looks harmless can
-# make it leave out a line or a whole section.
+# Not all of it is enforced: the style is not, nor that a draft is true. The tables ENFORCED and
+# NOT_ENFORCED in tests/test_agent.py show with examples what is which.
+# The prompt does not name every sign that the check refuses: for example a backslash, a single quote
+# or most brackets before a query's first |, or a command in backticks outside section 5. The drafts
+# of two local models had none of these.
+# Try every new wording with a small model: even a sentence that looks harmless can make it leave
+# out a line or a whole section.
 _TITLE_LINES = tuple(f"**{title}**" for title in REQUIRED_SECTIONS)  # bold, as in the template
 _SECTION_GUIDANCE = (
     "2-3 sentences: what happened, severity",
