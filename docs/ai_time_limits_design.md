@@ -1,6 +1,6 @@
 # Design: Time Limits for AI Tickets
 
-**Status:** Proposed, revised after its second review. Nothing is built.
+**Status:** Proposed, revised after its third review. Nothing is built.
 **Date:** 27 December 2026
 **Deciders:** repository owner; reviewed under `AGENT-PROTOCOL.md`
 **Covers:** limits on AI requests and on a whole ticket (F10), from
@@ -38,26 +38,27 @@ three clients.
 
 1. **The caller is back in time:** at the ticket's limit, or at most a second later if
    something holds up the background thread.
-2. **Nothing new starts after a limit:** no AI request, no retry and no lookup. Of the
-   limits for the ticket, the answer and the lookup, the one that ends first counts. That
-   holds even if the thread was blocked and goes on later.
+2. **Nothing new starts after a limit:** no connection, no AI request, no retry and no
+   lookup. Of the limits for the ticket, the answer and the lookup, the one that ends first
+   counts. That holds even if the thread was blocked and goes on later.
 3. **A late result does not count,** even if it is complete. After a late answer, the ticket
    is the template. A late lookup is a failed one: the app drops its data and tells the AI
    so, and the AI can still answer.
 4. **A run has ended only when it says so:** its last step is over, and every connection
-   that it opened is closed. While a run that was given up has not ended, the app starts no
-   other.
+   that it opened is closed on this computer. While a run that was given up has not ended,
+   the app starts no other.
 5. **Requests take the same route as today,** through the same proxies, and the app trusts
-   the same certificates.
+   the same certificates, those of a proxy as well as those of the server behind it.
 
 It cannot call back what has already left:
 
-- Data given to the operating system before the limit may still arrive, and a provider may
-  finish and bill an answer that nobody waits for.
+- Data given to the operating system before the limit may still arrive after it, and a
+  provider may finish and bill an answer that nobody waits for. The other side also learns
+  a little later that a connection is closed.
 - The operating system finishes a search for a server's address. That sends the server's
   name to a name server, and nothing about the alert.
-- The app checks the time right before each write. If the computer pauses the program
-  exactly between the two, that one write still leaves.
+- The app checks the time right before each attempt to connect and each write. If the
+  computer pauses the program exactly between the two, that one still leaves.
 
 ## What the App Does Today
 
@@ -96,7 +97,7 @@ the same computer. No provider or lookup service was contacted.
 
 Ollama on the processor of a recent laptop (8 cores, graphics chip not used), lookups off,
 one ticket at a time. Mistral is the app's default model. It was measured with the longer
-prompt that F11 brings, and Llama 3.1 with today's:
+prompt that F11 brings, and Llama 3.1 with the one before it:
 
 | Ticket | Mistral 7B | Llama 3.1 8B |
 |---|---|---|
@@ -112,9 +113,9 @@ prompt that F11 brings, and Llama 3.1 with today's:
 - **Several at once take longer.** By default, Ollama answers one ticket after the other,
   so the waits add up. When it was set to answer four at once, eight Mistral tickets took
   238 to 375 seconds each.
-- **Whether a draft is accepted** is a separate problem, tracked as F11. The app refused
-  every draft written with today's prompt, and accepted all five Mistral drafts in this
-  table. Reading F11's longer prompt takes 5 to 12 seconds more.
+- **Whether a draft is accepted** is a separate matter, which F11 deals with. The app
+  refused every draft written with the older prompt, and accepted all five Mistral drafts in
+  this table. Reading F11's longer prompt takes 5 to 12 seconds more.
 - **F11's prompt became a little longer** after these measurements. With a version as long
   as the final one, three Mistral tickets took 87, 108 and 115 seconds, the last one with
   the model to load again.
@@ -171,24 +172,36 @@ wait than that, the app uses the template when the time is up.
    and then stays. In it an event loop (Python's `asyncio`) runs the asynchronous version
    of the same LangChain calls. The two lookups become asynchronous too, because an
    ordinary one cannot be stopped.
-3. **Before anything leaves, the HTTP client asks whether there is time left:** before it
-   opens a connection, before the TLS handshake, and before it writes the headers and the
-   body of a request. The body holds the evidence. This applies to first attempts, retries
-   and lookups, and "time left" means until the first limit that applies. The same place
-   writes the limits into the request, where nothing that LangChain passes can remove them.
-   Both use public features of the HTTP libraries: a request hook, and the `timeout` and
-   `trace` extensions.
+3. **Before anything leaves, the app asks whether there is time left:** before it searches
+   for a server's address, before each attempt to connect, before the TLS handshake, and
+   before it writes the headers and the body of a request. The body holds the evidence.
+   This applies to first attempts, retries and lookups, directly or through a proxy. "Time
+   left" means until the first limit that applies.
+   - *The HTTP client* asks at all of these points but one, the attempt to connect. It also
+     writes the limits into the request, where nothing that LangChain passes can remove
+     them. Both use public features of the HTTP libraries: a request hook, and the `timeout`
+     and `trace` extensions.
+   - *The event loop* asks before each attempt to connect. Python calls its public method
+     `sock_connect` for every address of a name, in 3.11 as in 3.12. The HTTP client cannot
+     do this: it reports the search for the address and all attempts as one step, right at
+     the start. The search can take seconds, and a name can have several addresses, so the
+     time may be up by then.
 4. **At a limit the event loop cancels what is inside it:** the lookup, the answer or the
    whole run.
 5. **The clock has the last word.** When a lookup or an answer is complete, the app looks at
    the time once more, and so does the caller with the ticket. Python's own time-out is not
    enough, because all it does is ask the code to stop: with a limit of 0.05 seconds around
    0.18 seconds of ordinary code, it reported no time-out.
-6. **At its end, the run closes every connection that it opened,** and waits until each one
-   is closed. Only then has it ended, and the caller gets the answer or the template. The
-   event loop itself notes each connection when it opens, because an HTTP library can lose
-   one. If the check before the TLS handshake says no, the connection is open, but the
-   library has not stored it yet, and closing the client does not close it.
+6. **At its end, the run closes all that it opened:** each HTTP client of its own, and each
+   connection. It waits until every connection is closed on this computer. Only then has it
+   ended, and the caller gets the answer or the template. The event loop itself notes each
+   connection, and it does so before the attempt to connect, because two moments would
+   otherwise be missed:
+   - The check before the TLS handshake says no. The connection is open, but the HTTP
+     library has not stored it yet, so closing the client does not close it.
+   - An attempt is cancelled when the connection is already open, but Python has not handed
+     it over yet. A version that noted connections only afterwards said that its run had
+     ended while one was still open.
 7. The caller waits in steps of a quarter second. During one long wait, Windows would
    notice Ctrl+C only at the end (tested). Ctrl+C cancels the run, and gives it up to a
    second to close its connections.
@@ -213,8 +226,8 @@ limit does not rely on the event loop getting its turn:
 - A ticket that was still waiting for the thread never starts.
 - The next ticket gives the old run up to a second to end, which counts towards its own
   limit. If the old run has not ended by then, that ticket is the template too, and the log
-  says `EarlierRunStuck`. Once the old run has ended, AI tickets work again. If it never
-  does, they work again after a restart of the app.
+  gives the reason `earlier_run_stuck`. Once the old run has ended, AI tickets work again.
+  If it never does, they work again after a restart of the app.
 - If the thread itself has ended, the next ticket starts a new one.
 
 ### HTTP Clients of Its Own
@@ -230,13 +243,15 @@ three faults:
   OpenAI or Anthropic ticket hung until its limit.
 
 So each ticket gets an HTTP client of its own for the AI, and so does each lookup. **The run
-closes their connections** at its end: after an answer, an error, a limit or Ctrl+C. Within
-a ticket, the AI's requests can share a connection. The app touches neither LangChain's
-shared clients nor any environment variable.
+closes them** and their connections at its end: after an answer, an error, a limit or
+Ctrl+C. A closed client refuses further requests. Within a ticket, the AI's requests can
+share a connection. The app touches neither LangChain's shared clients nor any environment
+variable.
 
 - **OpenAI:** through a public LangChain option.
 - **Anthropic:** LangChain has no such option, so the app replaces its private attribute
-  `_async_client`.
+  `_async_client`. On the way, LangChain creates its shared client, once for each address.
+  Nothing uses that one, and it opens no connection.
 - **Ollama:** LangChain makes a client for each model, and the app passes its hook through a
   public option.
 - **Lookups:** with `httpx2`, which OpenAI's and Anthropic's clients are built on. It is
@@ -258,6 +273,13 @@ provider's own variable lead to. The app keeps a difference that LangChain makes
 signed got no request. Whom the app trusts stays the same. That includes the fixed list
 that LangChain uses behind `OPENAI_PROXY`.
 
+**A proxy can use TLS itself.** Then a request passes two TLS connections, one to the proxy
+and one through it to the server, and the app checks a certificate on each. The AI clients
+choose whom they trust on either as they do today. In 120 comparisons, the proxy's
+certificate came from another authority than the server's, and `SSL_CERT_FILE` named the
+one, the other, both, none or a missing file. Each time, the same connection was accepted
+or refused as today.
+
 ### How Lookups Reach Their Services
 
 `requests` and `httpx2` do not read `NO_PROXY` in the same way. With `.api.abuseipdb.com` in
@@ -267,8 +289,17 @@ it, `requests` goes to AbuseIPDB directly, and `httpx2` would use the proxy. Wit
 
 A proxy may be a rule of the company, and a lookup must not get around it. So for each
 lookup, the app asks public functions of `requests` which proxy and which certificates it
-would use, and gives them to `httpx2`, which ignores the environment. Nobody has to change
-a setting.
+would use, and gives them to `httpx2`, which is told to ignore the environment. Nobody has
+to change a setting.
+
+**The certificates have to be given twice:** for the connection to the service, and for the
+one to a proxy that uses TLS itself. Without the second, `httpx2` chooses the proxy's
+certificates on its own, from `SSL_CERT_FILE`, even though it ignores the environment
+otherwise. This was tried with a proxy and a service from different authorities, and 125
+combinations of `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `SSL_CERT_FILE`. With both, a
+lookup did what it does today each time. With the first alone, it did not in 50: 14 times it
+trusted a proxy that today's app refuses, and 36 times it refused one that today's app
+trusts.
 
 Both lookups were compared with today's in 82 situations: every proxy variable, 23 forms of
 `NO_PROXY`, proxies with a login, over TLS, unusable or from the settings of Windows, the
@@ -353,22 +384,26 @@ up.
 
 ### What Else Users See
 
-Nothing new. The template ticket appears, and the log has the usual warning. Its `detail`
-names the reason: `AnswerTimeLimit`, `TicketTimeLimit` or `EarlierRunStuck`. An address
-where nothing answers gives the client's own error, as today.
+Nothing new. The template ticket appears, and the log has the usual warning. At a limit, its
+reason is `provider_error`, and its `detail` is `AnswerTimeLimit` or `TicketTimeLimit`. An
+address where nothing answers gives the client's own error, as today. For a ticket that the
+app did not ask the AI for, the reason says why: `earlier_run_stuck`, as
+`no_source_address` does today.
 
 ## What Was Tried
 
 The throwaway version does what this document describes, except for the setting, the
-consumer and the replay. It is not in the repository. The limits were short: 1 second for
-each step of reaching a server and for an answer, so 1 for a ticket with lookups off and 2
-with lookups on. The stand-in server's own log showed what arrived. Each row was the same
-with all three clients, unless it says otherwise:
+consumer, the replay and the reason `earlier_run_stuck`. It is not in the repository. The
+limits were short: 1 second for each step of reaching a server and for an answer, so 1 for
+a ticket with lookups off and 2 with lookups on. The stand-in server's own log showed what
+arrived. Each row was the same with all three clients, unless it says otherwise:
 
 | Situation | Result |
 |---|---|
 | The server never answers, stops after the headers, or sends a byte every half second | Template after 1 s, connection closed |
-| The time runs out right before connecting, the TLS handshake, the headers or the body: direct, through a proxy, and through a proxy that uses TLS itself | Nothing leaves from that step on. The other side saw the end of the connection before the run counted as ended, in all 17 cases for each client and 17 for a lookup |
+| The time runs out right before one step: the search for the address, the attempt to connect, the TLS handshake, the headers or the body. Direct, through a proxy, and through a proxy that uses TLS itself | Nothing leaves from that step on. When the run says that it has ended, its connections and its HTTP clients are closed. The other side then saw the end of every connection. 20 cases for each client, and 20 for a lookup |
+| The address is found, but the time runs out before the attempt to connect, or before the one at a second address while the first does not answer: on the same three routes | No connection. Without the check in the event loop, 26 of 36 cases connected after the limit, though without sending anything |
+| An attempt to connect is cancelled when it is already connected | The run ends only when that connection is closed |
 | Lookups on: the lookup service does not answer, or sends a byte now and then | Template after 2 s, connection closed |
 | Lookups on: the service's address is found half a second after the ticket gave up | The service gets no request |
 | Lookups on: the AI wants ten at once | Four are sent, the most the app allows today. All are closed at the limit |
@@ -390,12 +425,13 @@ with all three clients, unless it says otherwise:
 
 - **Each request, as it left,** carried its limits: 5 seconds to connect, and the time left
   for everything else. That held for first attempts, for both retries and for lookups.
-- **Removing a rule** broke something every time. That was tried for 23 rules of this design,
+- **Removing a rule** broke something every time. That was tried for 26 rules of this design,
   one at a time.
-- **The repository's tests** for the agent, the command line and the stream: 112 passed and
-  eight failed. The eight call a lookup as an ordinary function; written for the
-  asynchronous ones, with the same checks, they pass. The tests for the LangSmith gateway,
-  tracing, custom headers and the number of requests passed as they are.
+- **The repository's tests** for the agent, the command line and the stream, with F12 and
+  F11 merged in: 287 passed and eight failed. The eight call a lookup as an ordinary
+  function; written for the asynchronous ones, with the same checks, they pass. The tests for
+  the LangSmith gateway, tracing, custom headers and the number of requests passed as they
+  are.
 
 ## Options Considered
 
@@ -419,11 +455,17 @@ with all three clients, unless it says otherwise:
 
 ## Effect on Ticket Records (J4)
 
-The [ticket record](ticket_records_design.md) needs no new code. The limits and a time-out
-while connecting count as `timed_out`, and a lookup that ran into a limit as `no_answer`.
-`EarlierRunStuck` is `unknown`: nothing was asked. The tickets that a replay writes without
-asking the AI are ordinary template tickets. The list of a run's lookups no longer needs a
-lock, because they all run in one thread.
+The [ticket record](ticket_records_design.md) needs two more reasons and no new field:
+
+- **The app asked, and the time was up:** the outcome is `fallback`, as for any provider
+  error. The limits and a time-out while connecting count as `timed_out`, and a lookup that
+  ran into a limit as `no_answer`.
+- **The app did not ask:** the outcome is `not_asked`, which the record has for this. The
+  two reasons are new: `earlier_run_stuck`, while an earlier run has not ended, and
+  `earlier_time_out`, for the rest of a replay. These tickets do not count as requests to
+  the provider.
+
+The list of a run's lookups no longer needs a lock, because they all run in one thread.
 
 ## Testing
 
@@ -431,8 +473,20 @@ All with the real client libraries and stand-in servers, short limits and synthe
 Each new test must fail on today's code, or with the rule it covers taken out.
 
 - **Every row** of the table in [What Was Tried](#what-was-tried), for each provider where
-  it makes sense. The server's own log must show that nothing arrived after the limit, and
-  that the connection was closed before the run counted as ended.
+  it makes sense. The network may deliver late what left in time, so three things are tested
+  apart:
+  1. *Nothing leaves after a limit.* The test stops the run right before a step, waits until
+     the limit has passed, and lets the run go on. From that step on, the server must get
+     nothing: no byte, and before an attempt to connect no connection either. The time at
+     which something arrives proves nothing.
+  2. *Everything is closed here.* When the run says that it has ended, each HTTP client of
+     its own and each of its connections is closed on this computer.
+  3. *The other side notices.* The server sees the end of each connection. This check comes
+     after the run's end and may take a few seconds.
+- **Connecting:** the limit passes when the address is found, but before the attempt; and
+  before the attempt at a second address. The server must see no connection. Also an attempt
+  that is cancelled when it is already connected. All of it directly and through both kinds
+  of proxy, with every client and a lookup.
 - **Lookups:** an address found late, a trickling and a silent service, several at once,
   and a lookup's own limit, before sending and after a complete answer.
 - **The route to the lookup services:** both of them, with today's `requests` as the measure,
@@ -442,15 +496,19 @@ Each new test must fail on today's code, or with the rule it covers taken out.
   the block and after it. Two runs that were given up: only the end of the last one lets
   new tickets start.
 - **Each request as it is sent:** its limits on the first attempt and on both retries, and
-  the check before the connection, the TLS handshake, the headers and the body. If a
-  library ever renames one of these steps, a test has to fail.
+  the check before each step. If a library ever renames a step, or connects without the
+  event loop's `sock_connect`, a test has to fail.
 - **Connections:** none left open; tickets before and after other asynchronous LangChain
   code for the same address; tickets in parallel; a reloaded module; an ended thread.
 - **Searches for an address:** many tickets for a name that is never found need one thread,
   another name still works, the program ends at once, and tickets work again once the
   system answers.
 - **HTTPS:** a known and an unknown authority, and every proxy case above, for the AI. The
-  test makes its own certificate.
+  test makes its own certificates.
+- **Certificates on both connections:** a proxy that uses TLS itself and the server behind
+  it, from two authorities. `SSL_CERT_FILE` against `REQUESTS_CA_BUNDLE` and
+  `CURL_CA_BUNDLE`, where each names the one authority, the other, both or a missing file.
+  Today's code is the measure, for the lookups and for each AI client.
 - **The rules that exist today,** on the asynchronous path: redirects, the LangSmith
   gateway, tracing, the request and lookup counts, custom headers, and the fallback for
   every error. The reviews of these rules covered the ordinary path only.
@@ -466,9 +524,9 @@ loop that Python has there.
 
 ## Rollout
 
-One branch, after F9 is merged: the code, its tests, `requirements.in` with its locks,
-`docker-compose.yml` and the README. It installs no new package and changes no stored data,
-so reverting the merge undoes it.
+One branch, after F12 and F11 are merged, because they change the same file: the code, its
+tests, `requirements.in` with its locks, `docker-compose.yml` and the README. It installs no
+new package and changes no stored data, so reverting the merge undoes it.
 
 Before the merge, the finished code also has to write a few tickets with a real Ollama
 server, because the throwaway version met only stand-in servers. Llama 3.1 is enough for
@@ -477,14 +535,14 @@ each kind, because the header that names the client changes. AbuseIPDB needs a k
 
 ## Decisions
 
-For the owner. The recommendations follow both reviews:
+For the owner. The recommendations follow the three reviews:
 
 - **D1 The values.** Those in the table, for one person at a time. Before Mistral was
   measured, the plan was to raise Ollama's 300 seconds if a ticket needed more than half of
   them. The slowest took 146, just under half, so they stay. Whoever lets Ollama write
   several tickets at once should measure and use [the setting](#the-setting). A higher limit
   for everyone would only make each person wait longer when the server hangs.
-- **D2 The method.** Option F2, about 300 more lines in `src/agent.py`. Not option C, whose
+- **D2 The method.** Option F2, about 320 more lines in `src/agent.py`. Not option C, whose
   requests go on after the limit.
 - **D3 Retries.** Keep the clients' own: at most two more, only with lookups off, and only
   in the time that is left. LangChain's retry middleware ignores the wait a provider asks
