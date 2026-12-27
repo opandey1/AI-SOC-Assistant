@@ -99,11 +99,27 @@ _READ_ONLY_SPL_COMMANDS = {
     "where",
 }
 _SPL_FENCE_RE = re.compile(r"```spl[ \t]*\r?\n(.*?)\r?\n```", re.IGNORECASE | re.DOTALL)
-_SEARCH_MARK_RE = re.compile(r"```|~~~|\||\b(?:index|sourcetype)\s*=", re.IGNORECASE)
-_SPL_INDEX_SOURCE_RE = re.compile(
-    r'^\s*(?:search\s+)?index\s*=\s*(?:"[A-Za-z0-9_.:\-]+"|[A-Za-z0-9_.:\-]+)' r"(?:\s+|$)",
-    re.IGNORECASE,
+# A search up to its first pipe: an index, then terms that all have to apply. A term is a word, a
+# phrase, a comparison, or a field with a list of values.
+_SPL_WORD = r"""[^\s"'\\()=<>!,]+"""
+_SPL_VALUE = rf'(?:"[^"\\]*"|{_SPL_WORD})'
+_SPL_BASE_RE = re.compile(
+    r'\s*(?:(?i:search)\s+)?index\s*=\s*(?:"[\w.:-]+"|[\w.:-]+)'
+    rf'(?:\s+(?:"[^"\\]*"|{_SPL_WORD}(?:\s*(?:!=|[<>]=?|=)\s*{_SPL_VALUE}'
+    rf"|\s+IN\s*\(\s*{_SPL_VALUE}(?:\s*,\s*{_SPL_VALUE})*\s*\))?))*\s*",
+    re.ASCII,
 )
+# What may stand between two pipes: every quote is closed, and no backslash is last. Otherwise the
+# next pipe is only text, and no new command starts there.
+_SPL_STEP_RE = re.compile(r"""(?:[^"'\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*""", re.DOTALL)
+# How code or a search shows in the sections that should have neither: a backtick, a ~~~ fence, an
+# indented line that is no list item, a pipe, and a filter such as user="admin" or user IN (...).
+_SEARCH_MARK_RE = re.compile(
+    r"`|~~~|\||(?<![<>])=(?!>)|\bIN\s*\(|^(?: {4}| {0,3}\t)[ \t]*(?!(?:[-*+]|\d+[.)])[ \t])\S",
+    re.MULTILINE,
+)
+# One word in backticks, such as an address, is neither, nor is a value such as confidence = 97%.
+_NO_SEARCH_RE = re.compile(r"`[\w.:/-]+`|=[ \t]*\d+(?:\.\d+)?%?(?![.:/*%-]*[\w*])")
 
 
 # The prompt tells the AI what its draft is checked for (``_ticket_rejection_reason``). The titles
@@ -675,7 +691,7 @@ index=network sourcetype=ids src_ip="{source_ip}" earliest=-24h
 | table _time signature severity src_ip dest_ip dest_port
 ```"""
     else:
-        containment = f"""1. Establish the source address first; this alert does not include one. Look for the connection in the sensor, firewall, and flow records around {detected_at}.
+        containment = """1. Establish the source address first; this alert does not include one. Look for the connection in the sensor, firewall, and flow records around the time it was observed, which can be well before this ticket was written.
 2. Do not block or isolate any address until those records confirm the source.
 3. Preserve packet, flow, and endpoint evidence before remediation.
 4. Once the source is confirmed, validate whether it maps to an expected internal asset or approved scanner, and restrict it only if the activity is unauthorized or recurring."""
@@ -793,6 +809,21 @@ def _section_body(ticket: str, section_positions: list[int], section_index: int)
     return "\n".join(line.strip() for line in body.strip().splitlines() if line.strip())
 
 
+def _valid_base_search(text: str, source_ip: str) -> bool:
+    """Whether a search, up to its first pipe, takes only events of one index and of the source."""
+
+    unquoted = re.sub(r'"[^"]*"', "", text).lower()
+    # The name of a field has to match in case, its value does not.
+    source = rf'(?<!\S)src_ip\s*=\s*"(?i:{re.escape(source_ip)})"'
+    return (
+        _SPL_BASE_RE.fullmatch(text) is not None
+        and re.search(r"\b(?:OR|NOT)\b", text, re.IGNORECASE) is None
+        # A second index or src_ip, even as dest.src_ip or SRC_IP, leaves open which one counts.
+        and re.findall(r"\bindex\b|src_ip", unquoted) == ["index", "src_ip"]
+        and re.search(source, text, re.ASCII) is not None
+    )
+
+
 def _valid_spl_query(query: str, source_ip: str) -> bool:
     if not query.strip() or len(query) > 10_000:
         return False
@@ -805,22 +836,13 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
     if not all(line.endswith("|") or after.startswith("|") for line, after in pairwise(lines)):
         return False
 
-    segments = query.split("|")
-    base_search = segments[0].strip()
-    if not _SPL_INDEX_SOURCE_RE.match(base_search):
-        return False
-    if re.search(r"\b(?:OR|NOT)\b", base_search, re.IGNORECASE):
-        return False
-    bound_source = re.compile(
-        rf'\bsrc_ip\s*=\s*"{re.escape(source_ip)}"(?=\s|$)',
-        re.IGNORECASE,
-    )
-    if not bound_source.search(base_search):
+    base_search, *steps = query.split("|")
+    if not _valid_base_search(base_search, source_ip):
         return False
 
-    for segment in segments[1:]:
-        match = re.match(r"\s*([A-Za-z][A-Za-z0-9_-]*)\b", segment)
-        if match is None:
+    for step in steps:
+        match = re.match(r"\s*([A-Za-z][A-Za-z0-9_-]*)\b", step)
+        if match is None or _SPL_STEP_RE.fullmatch(step) is None:
             return False
         command = match.group(1).lower()
         if command in _RISKY_SPL_COMMANDS or command not in _READ_ONLY_SPL_COMMANDS:
@@ -829,10 +851,11 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
 
 
 def _valid_spl_blocks(ticket: str, section_positions: list[int], source_ip: str) -> bool:
-    """Whether every search in the ticket stands in section 5, in a block of its own.
+    """Whether the searches in the ticket are safe, and each has a block of its own in section 5.
 
-    An analyst may copy anything that looks like a search. So other text in section 5, or a search
-    in another section, is refused too, because nothing would check it.
+    An analyst may copy anything that looks like a search. So other text in section 5 is refused
+    too, and so are code and filters in the other sections, because nothing would check them.
+    A search in plain words, such as "search user admin", is not recognised there.
     """
 
     start, end = section_positions[4:6]
@@ -841,7 +864,7 @@ def _valid_spl_blocks(ticket: str, section_positions: list[int], source_ip: str)
     # Besides its blocks, the section may have only the marks around this title and the next one.
     if not queries or not re.fullmatch(r"[\s#*]*", _SPL_FENCE_RE.sub("", section)):
         return False
-    if _SEARCH_MARK_RE.search(ticket[:start] + ticket[end:]):
+    if _SEARCH_MARK_RE.search(_NO_SEARCH_RE.sub(".", ticket[:start] + ticket[end:])):
         return False
     return all(_valid_spl_query(query, source_ip) for query in queries)
 

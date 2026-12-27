@@ -1,6 +1,7 @@
 """Tests for transport-neutral replay and Kafka publishing contracts."""
 
 import json
+import re
 import sys
 from dataclasses import replace
 from types import SimpleNamespace
@@ -192,13 +193,20 @@ def test_a_repeated_event_shows_its_stored_ticket_and_says_so(monkeypatch, tmp_p
     ]
 
 
+@pytest.mark.parametrize("observed_at", ["2026-04-01T01:23:45Z", "not a time", "", None])
 def test_an_event_without_a_source_address_gets_a_ticket_without_searches(
-    monkeypatch, tmp_path, caplog
+    monkeypatch, tmp_path, caplog, observed_at
 ):
-    """From the Kafka message to the stored ticket. Only the detectors are replaced."""
+    """From the Kafka message to the stored ticket. Only the detectors are replaced.
 
-    payload = event_payload(ConnectionEvent("event-9", "now", "192.0.2.9", "test", _record()))
+    The event may be months old when it is read, or have no usable time. The ticket must not send
+    the analyst to the time at which it was written instead.
+    """
+
+    payload = event_payload(ConnectionEvent("event-9", observed_at, "192.0.2.9", "test", _record()))
     del payload["source_ip"]
+    if observed_at is None:
+        del payload["observed_at"]
     runtime = SimpleNamespace(
         preprocessor=SimpleNamespace(
             feature_names=["feature"], scaler=SimpleNamespace(transform=pd.DataFrame.to_numpy)
@@ -221,7 +229,11 @@ def test_an_event_without_a_source_address_gets_a_ticket_without_searches(
     )
 
     (ticket,) = store.list_tickets()
-    assert "1. Establish the source address first" in ticket.ticket_text
+    steps = ticket.ticket_text.split("**4. ")[1].split("**5. ")[0]
+    assert ticket.observed_at == observed_at or not observed_at
+    assert "1. Establish the source address first" in steps
+    assert "around the time it was observed" in steps
+    assert not re.search(r"\d[-:]\d|not a time", steps)
     assert not any(word in ticket.ticket_text for word in ("unknown", "src_ip", "index="))
     assert "reason=no_source_address" in caplog.text
 
