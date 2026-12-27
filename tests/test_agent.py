@@ -1041,6 +1041,10 @@ def test_provider_failure_is_logged_before_falling_back(caplog):
             lambda t: t.replace("P2 -", "Contribution 0.123456789 observed.\nP2 -"),
             "raw_shap_value_leak",
         ),
+        (
+            lambda t: t.replace("P2 -", "The contribution was 0.123456789.\nP2 -"),
+            "raw_shap_value_leak",
+        ),
     ],
 )
 def test_rejection_reasons_are_specific(mutate, expected_reason):
@@ -1061,6 +1065,12 @@ def _refusal(ticket):
     return _ticket_rejection_reason(
         ticket, SAMPLE_BUNDLE, source_ip="192.168.1.47", deterministic_ticket=template
     )
+
+
+@pytest.mark.parametrize("number", ["10.123456789", "0.1234567891", "0.123456789.5"])
+def test_a_raw_shap_number_inside_another_one_is_no_leak(number):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    assert _refusal(template.replace("P2 -", f"It took {number}.\nP2 -")) is None
 
 
 QUERY = 'index=network src_ip="192.168.1.47"'

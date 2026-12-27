@@ -884,7 +884,7 @@ def _ticket_rejection_reason(
     if re.search(r"\bshap[_ ]?value\b", stripped, re.IGNORECASE):
         return "raw_shap_reference"
     for literal in _raw_shap_literals(shap_bundle):
-        if re.search(rf"(?<![\d.]){re.escape(literal)}(?![\d.])", stripped):
+        if re.search(rf"(?<![\d.]){re.escape(literal)}(?!\.?\d)", stripped):
             return "raw_shap_value_leak"
     return None
 
