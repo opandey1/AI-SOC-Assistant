@@ -326,10 +326,12 @@ the image checks.
   loopback only.
 - **OpenAI and Anthropic** (`--provider openai` or `--provider anthropic`) send the prompt,
   including the connection evidence, to the external API; configure their keys only where that
-  is permitted for the telemetry.
-- **LangSmith tracing** is switched off in code for every provider, so a tracing variable set for
-  another project cannot upload the prompt. `LANGSMITH_GATEWAY` is not a tracing variable: where
-  it is set, LangChain still sends OpenAI and Anthropic prompts through LangSmith's gateway.
+  is permitted for the telemetry. To use another server, set its address in `OPENAI_API_BASE` or
+  `OPENAI_BASE_URL`, or in `ANTHROPIC_API_URL` or `ANTHROPIC_BASE_URL`.
+- **LangSmith** gets no prompt because of a setting made for another project: tracing is
+  switched off in code for every provider, and the app ignores `LANGSMITH_GATEWAY`, with which
+  LangChain would send OpenAI and Anthropic prompts through LangSmith. To use that gateway on
+  purpose, set its address as the provider's, and a LangSmith key as the provider's key.
 - **Threat intelligence** is off for every provider. `SOC_ENABLE_THREAT_INTEL=true` allows
   AbuseIPDB (`ABUSEIPDB_API_KEY`) and NVD lookups, at most four per ticket, which can disclose
   the source IP or service. The AI then gets at most six turns per ticket, and each turn is one

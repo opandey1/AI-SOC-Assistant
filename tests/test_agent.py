@@ -21,6 +21,7 @@ from src.agent import (
     build_agent,
     drop_old_tracing_variables,
     generate_incident_ticket,
+    initialize_llm,
     lookup_cve,
     lookup_ip_reputation,
     render_template_ticket,
@@ -306,20 +307,46 @@ def _ai_reply(ticket):
 
 
 @pytest.fixture
-def ai_server(monkeypatch):
+def no_settings(monkeypatch):
+    """Hide this computer's settings from the AI clients, except what the system itself needs.
+
+    They can change the model, address, path, keys, headers, proxy and trusted certificates of a
+    request. New versions of the clients read more of them, so no list of names would be complete.
+    """
+
+    for name in set(os.environ) - {"HOME", "PATH", "SYSTEMROOT", "TEMP", "TMP", "USERPROFILE"}:
+        monkeypatch.delenv(name)
+
+
+@pytest.fixture
+def ai_server(monkeypatch, no_settings):
     """A stand-in for OpenAI, Anthropic and Ollama on this computer, used by their real clients.
 
     Returns the replies to give, each an HTTP status, a ticket or None, and the requests it got.
-    When the replies run out it asks for a lookup every time. A redirect leads back to it.
+    When the replies run out it asks for a lookup every time. A redirect leads back to it. It
+    refuses a request on any other path than the three below, and one that carries anything but
+    its provider's one key, or any key for Ollama.
     """
 
     replies, requests = [], []
+    keys = {
+        "/v1/chat/completions": ["openai-test-key"],
+        "/v1/messages": ["anthropic-test-key"],
+        "/api/chat": [],
+    }
 
     class Server(BaseHTTPRequestHandler):
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
             requests.append(self.path)
             reply = replies.pop(0) if replies else None
+            sent = [
+                value.removeprefix("Bearer ")
+                for name in ("Authorization", "X-Api-Key")
+                for value in self.headers.get_all(name, [])
+            ]
+            if sent != keys.get(self.path):  # another path has no right key
+                reply = 401
             failed = isinstance(reply, int)
             body = json.dumps({} if failed else _ai_reply(reply)).encode()
             self.send_response(reply if failed else 200)
@@ -337,10 +364,10 @@ def ai_server(monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
     Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")  # a system can have a proxy without a variable
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
     monkeypatch.setenv("OPENAI_API_BASE", f"{address}/v1")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test-key")
     monkeypatch.setenv("ANTHROPIC_API_URL", address)
     monkeypatch.setenv("OLLAMA_BASE_URL", address)
     yield replies, requests
@@ -427,6 +454,93 @@ def test_a_redirected_lookup_is_a_failed_one(monkeypatch, status, lookup, value)
     assert len(sent) == 1
 
 
+def _changed_variables(before):
+    """Only their names: a failed test must not print a key that is set on this computer."""
+
+    return {name for name in {*before, *os.environ} if before.get(name) != os.environ.get(name)}
+
+
+ADDRESS_VARIABLES = {
+    "openai": ("OPENAI_API_BASE", "OPENAI_BASE_URL"),
+    "anthropic": ("ANTHROPIC_API_URL", "ANTHROPIC_BASE_URL"),
+    "ollama": ("OLLAMA_BASE_URL", "OLLAMA_HOST"),
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "path"),
+    [
+        ("openai", "/v1/chat/completions"),
+        ("anthropic", "/v1/messages"),
+        ("ollama", "/api/chat"),
+    ],
+)
+@pytest.mark.parametrize("both_set", [True, False])
+def test_langsmiths_gateway_never_gets_a_prompt(monkeypatch, ai_server, provider, path, both_set):
+    """Each address variable of a provider still works. If both are set, the first one wins."""
+
+    first, second = ADDRESS_VARIABLES[provider]
+    address = os.environ[first]
+    if both_set:
+        monkeypatch.setenv(second, "http://127.0.0.1:9")  # a closed port
+    else:
+        monkeypatch.delenv(first)
+        monkeypatch.setenv(second, address)
+    monkeypatch.setenv("LANGSMITH_GATEWAY", f"{address}/gateway")
+    monkeypatch.setenv("LANGSMITH_GATEWAY_API_KEY", "another-key")
+    replies, requests = ai_server
+    replies.append(AI_TICKET)
+    before = dict(os.environ)
+
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
+    )
+
+    changed = _changed_variables(before)
+    assert (ticket, requests, changed) == (AI_TICKET, [path], set())
+
+
+@pytest.mark.parametrize("gateway", ["true", "https://gateway.example"])
+def test_without_an_address_a_cloud_client_uses_its_providers_own(
+    monkeypatch, no_settings, gateway
+):
+    """Compared with the address that each client has by itself. Nothing is sent."""
+
+    from anthropic import Anthropic
+    from openai import OpenAI
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    monkeypatch.setenv("LANGSMITH_GATEWAY", gateway)
+    monkeypatch.setenv("LANGSMITH_GATEWAY_API_KEY", "another-key")
+
+    openai, anthropic = initialize_llm("openai").root_client, initialize_llm("anthropic")._client
+
+    assert (openai.base_url, openai.api_key) == (OpenAI().base_url, "test-only")
+    assert (anthropic.base_url, anthropic.api_key) == (Anthropic().base_url, "test-only")
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("key", [None, ""])
+def test_langsmiths_key_never_stands_in_for_a_missing_one(monkeypatch, ai_server, provider, key):
+    """Without the provider's own key, nothing is sent at all."""
+
+    variable = f"{provider.upper()}_API_KEY"
+    if key is None:
+        monkeypatch.delenv(variable)
+    else:
+        monkeypatch.setenv(variable, key)
+    monkeypatch.setenv("LANGSMITH_GATEWAY", "true")
+    monkeypatch.setenv("LANGSMITH_GATEWAY_API_KEY", "another-key")
+    _, requests = ai_server
+
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
+    )
+
+    assert (ticket, requests) == (TEMPLATE_TICKET, [])
+
+
 @pytest.mark.parametrize("prefix", ["LANGSMITH", "LANGCHAIN"])
 @pytest.mark.parametrize("name", ["TRACING", "TRACING_V2"])
 def test_a_tracing_variable_never_uploads_a_ticket_run(monkeypatch, lookups, prefix, name):
@@ -469,7 +583,8 @@ def test_a_program_that_imports_the_agent_keeps_its_environment(monkeypatch, var
     monkeypatch.setenv(variable, "langchain")
     before = dict(os.environ)
     assert _ticket_from(monkeypatch, [AI_TICKET]) == (TEMPLATE_TICKET, 0)
-    assert dict(os.environ) == before
+    changed = _changed_variables(before)
+    assert changed == set()
 
 
 @pytest.mark.parametrize(
