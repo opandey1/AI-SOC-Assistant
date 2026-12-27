@@ -123,10 +123,19 @@ _READ_ONLY_SPL_COMMANDS = {
 }
 _SPL_FENCE_RE = re.compile(r"```spl[ \t]*\r?\n(.*?)\r?\n```", re.IGNORECASE | re.DOTALL)
 _SEARCH_MARK_RE = re.compile(r"```|~~~|\||\b(?:index|sourcetype)\s*=", re.IGNORECASE)
-_SPL_INDEX_SOURCE_RE = re.compile(
-    r'^\s*(?:search\s+)?index\s*=\s*(?:"[A-Za-z0-9_.:\-]+"|[A-Za-z0-9_.:\-]+)' r"(?:\s+|$)",
-    re.IGNORECASE,
+# A search up to its first pipe: an index, then terms that all have to apply. A term is a word, a
+# phrase, a comparison, or a field with a list of values.
+_SPL_WORD = r"""[^\s"'\\()=<>!,]+"""
+_SPL_VALUE = rf'(?:"[^"\\]*"|{_SPL_WORD})'
+_SPL_BASE_RE = re.compile(
+    r'\s*(?:(?i:search)\s+)?index\s*=\s*(?:"[\w.:-]+"|[\w.:-]+)'
+    rf'(?:\s+(?:"[^"\\]*"|{_SPL_WORD}(?:\s*(?:!=|[<>]=?|=)\s*{_SPL_VALUE}'
+    rf"|\s+IN\s*\(\s*{_SPL_VALUE}(?:\s*,\s*{_SPL_VALUE})*\s*\))?))*\s*",
+    re.ASCII,
 )
+# What may stand between two pipes: every quote is closed, and no backslash is last. Otherwise the
+# next pipe is only text, and no new command starts there.
+_SPL_STEP_RE = re.compile(r"""(?:[^"'\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*""", re.DOTALL)
 
 
 def _validated_ip(ip_address: Any) -> str:
@@ -763,6 +772,21 @@ def _section_body(ticket: str, section_positions: list[int], section_index: int)
     return "\n".join(line.strip() for line in body.strip().splitlines() if line.strip())
 
 
+def _valid_base_search(text: str, source_ip: str) -> bool:
+    """Whether a search, up to its first pipe, takes only events of one index and of the source."""
+
+    unquoted = re.sub(r'"[^"]*"', "", text).lower()
+    # The name of a field has to match in case, its value does not.
+    source = rf'(?<!\S)src_ip\s*=\s*"(?i:{re.escape(source_ip)})"'
+    return (
+        _SPL_BASE_RE.fullmatch(text) is not None
+        and re.search(r"\b(?:OR|NOT)\b", text, re.IGNORECASE) is None
+        # A second index or src_ip, even as dest.src_ip or SRC_IP, leaves open which one counts.
+        and re.findall(r"\bindex\b|src_ip", unquoted) == ["index", "src_ip"]
+        and re.search(source, text, re.ASCII) is not None
+    )
+
+
 def _valid_spl_query(query: str, source_ip: str) -> bool:
     if not query.strip() or len(query) > 10_000:
         return False
@@ -775,22 +799,13 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
     if not all(line.endswith("|") or after.startswith("|") for line, after in pairwise(lines)):
         return False
 
-    segments = query.split("|")
-    base_search = segments[0].strip()
-    if not _SPL_INDEX_SOURCE_RE.match(base_search):
-        return False
-    if re.search(r"\b(?:OR|NOT)\b", base_search, re.IGNORECASE):
-        return False
-    bound_source = re.compile(
-        rf'\bsrc_ip\s*=\s*"{re.escape(source_ip)}"(?=\s|$)',
-        re.IGNORECASE,
-    )
-    if not bound_source.search(base_search):
+    base_search, *steps = query.split("|")
+    if not _valid_base_search(base_search, source_ip):
         return False
 
-    for segment in segments[1:]:
-        match = re.match(r"\s*([A-Za-z][A-Za-z0-9_-]*)\b", segment)
-        if match is None:
+    for step in steps:
+        match = re.match(r"\s*([A-Za-z][A-Za-z0-9_-]*)\b", step)
+        if match is None or _SPL_STEP_RE.fullmatch(step) is None:
             return False
         command = match.group(1).lower()
         if command in _RISKY_SPL_COMMANDS or command not in _READ_ONLY_SPL_COMMANDS:
