@@ -9,6 +9,7 @@ import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -121,6 +122,7 @@ _READ_ONLY_SPL_COMMANDS = {
     "where",
 }
 _SPL_FENCE_RE = re.compile(r"```spl[ \t]*\r?\n(.*?)\r?\n```", re.IGNORECASE | re.DOTALL)
+_SEARCH_MARK_RE = re.compile(r"```|~~~|\||\b(?:index|sourcetype)\s*=", re.IGNORECASE)
 _SPL_INDEX_SOURCE_RE = re.compile(
     r'^\s*(?:search\s+)?index\s*=\s*(?:"[A-Za-z0-9_.:\-]+"|[A-Za-z0-9_.:\-]+)' r"(?:\s+|$)",
     re.IGNORECASE,
@@ -752,6 +754,11 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
     # Macros, dashboard tokens, and subsearches widen execution beyond the visible query.
     if any(token in query for token in ("`", "$", "[", "]", ";")):
         return False
+    # Where one search goes on in the next line, there is a pipe at the break. Without one, the
+    # next line may be a second search, and the checks below would take it for part of the first.
+    lines = [line.strip() for line in query.splitlines() if line.strip()]
+    if not all(line.endswith("|") or after.startswith("|") for line, after in pairwise(lines)):
+        return False
 
     segments = query.split("|")
     base_search = segments[0].strip()
@@ -777,9 +784,20 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
     return True
 
 
-def _valid_spl_fences(ticket: str, source_ip: str) -> bool:
-    queries = _SPL_FENCE_RE.findall(ticket)
-    if not queries or ticket.count("```") != 2 * len(queries):
+def _valid_spl_blocks(ticket: str, section_positions: list[int], source_ip: str) -> bool:
+    """Whether every search in the ticket stands in section 5, in a block of its own.
+
+    An analyst may copy anything that looks like a search. So other text in section 5, or a search
+    in another section, is refused too, because nothing would check it.
+    """
+
+    start, end = section_positions[4:6]
+    section = ticket[start + len(REQUIRED_SECTIONS[4]) : end]
+    queries = _SPL_FENCE_RE.findall(section)
+    # Besides its blocks, the section may have only the marks around this title and the next one.
+    if not queries or not re.fullmatch(r"[\s#*]*", _SPL_FENCE_RE.sub("", section)):
+        return False
+    if _SEARCH_MARK_RE.search(ticket[:start] + ticket[end:]):
         return False
     return all(_valid_spl_query(query, source_ip) for query in queries)
 
@@ -814,7 +832,7 @@ def _ticket_rejection_reason(
         return "sections_out_of_order"
     if any(stripped.count(section) != 1 for section in REQUIRED_SECTIONS):
         return "duplicate_section"
-    if not _valid_spl_fences(stripped, source_ip):
+    if not _valid_spl_blocks(stripped, section_positions, source_ip):
         return "unsafe_spl"
 
     deterministic_positions = [deterministic_ticket.find(section) for section in REQUIRED_SECTIONS]

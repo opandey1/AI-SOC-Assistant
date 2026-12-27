@@ -1052,6 +1052,90 @@ def test_rejection_reasons_are_specific(mutate, expected_reason):
     )
 
 
+def _refusal(ticket):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    return _ticket_rejection_reason(
+        ticket, SAMPLE_BUNDLE, source_ip="192.168.1.47", deterministic_ticket=template
+    )
+
+
+QUERY = 'index=network src_ip="192.168.1.47"'
+
+
+@pytest.mark.parametrize(
+    "second_search",
+    [
+        "index=secrets | stats count by user",
+        'index=network src_ip="203.0.113.9" | stats count',
+        "index=network | stats count",
+        'index=network NOT src_ip="192.168.1.47" | stats count',
+        "search user=admin | table user",
+        "user=admin",
+    ],
+)
+@pytest.mark.parametrize(
+    "place",
+    [
+        "```spl\n{proper}\n| stats count\n{second}\n```",
+        "```spl\n{proper}\n{second}\n```",
+        "```spl\n{proper}\n| stats count\n\n  {second}\n```",
+        "```spl\n{proper}\n| stats count\u2028{second}\n```",
+        "```spl\n{proper}\n| stats count\n```\n{second}",
+        "{second}\n```spl\n{proper}\n| stats count\n```",
+        "```spl\n{proper}\n| stats count\n```\n```spl\n{second}\n```",
+        "```spl\n{proper}\n| stats count\n```\n```\n{second}\n```",
+    ],
+)
+def test_a_second_search_cannot_hide_beside_a_proper_one(place, second_search):
+    """The check read a block as one search, and did not read what stood between the blocks."""
+
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    start = template.index("```spl")
+    end = template.index("**6. Escalation")
+
+    def with_queries(queries):
+        return f"{template[:start]}{queries}\n\n{template[end:]}"
+
+    assert _refusal(with_queries(f"```spl\n{QUERY}\n| stats count\n```")) is None
+    assert _refusal(with_queries(place.format(proper=QUERY, second=second_search))) == "unsafe_spl"
+
+
+@pytest.mark.parametrize(
+    "queries",
+    [
+        f"```spl\n{QUERY} | stats count by dest_ip\n```",
+        f"```spl\n{QUERY}\n    | stats count by dest_ip\n\n    | sort -count\n    | head 5\n```",
+        f"```spl\n{QUERY} |\nstats count by dest_ip |\nsort -count\n```",
+        f"```spl\n{QUERY}\n```\n" * 3,
+    ],
+)
+def test_one_search_may_go_over_several_lines(queries):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    start = template.index("```spl")
+    end = template.index("**6. Escalation")
+
+    assert _refusal(f"{template[:start]}{queries}\n\n{template[end:]}") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"```spl\n{QUERY}\n| stats count\n```",
+        "Run index=secrets user=admin first.",
+        "Run `sourcetype = auth user=admin` first.",
+        "Run `search user=admin | table user` first.",
+        "```sh\nnetstat -an\n```",
+        "~~~\nuser=admin\n~~~",
+    ],
+)
+@pytest.mark.parametrize("next_title", ["**2. Attack", "**5. Investigation"])
+def test_a_search_outside_the_query_section_is_refused(next_title, text):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+
+    assert _refusal(template.replace(next_title, f"{text}\n\n{next_title}")) == "unsafe_spl"
+    assert _refusal(f"{template}\n\n{text}") == "unsafe_spl"
+
+
 def test_reordered_sections_are_rejected():
     """Section order carries meaning: evidence must follow the classification it explains."""
 
