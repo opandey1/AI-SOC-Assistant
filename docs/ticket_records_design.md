@@ -230,9 +230,9 @@ table in each existing database. SQLite can change a check only from version 3.5
 ### What a Record Does Not Prove
 
 - **Where data went.** `provider`, `model` and `configured_server` repeat the settings. A
-  base-address variable, `LANGSMITH_GATEWAY` or a proxy can send a request elsewhere. A
-  redirect cannot, because the app does not follow one. In Compose, Ollama runs in its own
-  container, so `configured_server` reads `other`.
+  base-address variable or a proxy can send a request elsewhere. `LANGSMITH_GATEWAY` and a
+  redirect cannot, because the app ignores the one and does not follow the other. In
+  Compose, Ollama runs in its own container, so `configured_server` reads `other`.
 - **That anything was sent, or arrived.** After `timed_out`, `no_connection` or a lookup's
   `no_answer`, the data may or may not have left. The lookup library raises the same
   error for "never connected" and "cut off after the query arrived" (tested). After a

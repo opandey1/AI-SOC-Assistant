@@ -227,17 +227,20 @@ included in its commits.
 
 ## Next Work
 
-In the current order. The engineering items are proposals, not yet agreed with the owner.
+In the current order. Of the engineering items, only F10 is agreed with the owner so far;
+the others are proposals.
 
 1. **Figma:** the owner first confirms the account and backup checks. The app-parity pass
    then mirrors the app's colours (C7), uses the new components on the screens (item 29)
    and redraws items 2-5 and 7-26 where the app differs. `FIGMA_DESIGN_BACKLOG.md` lists
    the node IDs.
-2. **Proposed next:** a record of how each ticket was generated (J4) and an event log (F2).
+2. **Next:** limits on how long an AI request and a whole ticket may take (F10). The
+   strategy is reviewed before any code.
+3. **Proposed after that:** a record of how each ticket was generated (J4) and an event log (F2).
    Their [design](ticket_records_design.md), including what is kept and for how long (F4),
    was decided on 26 December; building it is not yet agreed. Then a SHAP faithfulness and
    stability study (D4) and drift monitoring (F3).
-3. **Proposed later:** complete replay and lineage (E7/E8), adjudication and authenticated
+4. **Proposed later:** complete replay and lineage (E7/E8), adjudication and authenticated
    reviewers (G4/G5), and a design for reporting missed detections (J2). Incident grouping
    (J3) waits for meaningful source identities and timing; the live feature adapter (H2)
    and Agentic-SOC integration (H3) are separate roadmap work.
