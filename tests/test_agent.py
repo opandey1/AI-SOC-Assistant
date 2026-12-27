@@ -1019,6 +1019,10 @@ def test_provider_failure_is_logged_before_falling_back(caplog):
         (lambda t: None, "not_a_string"),
         (lambda t: "   ", "empty"),
         (lambda t: t.replace("6. Escalation Recommendation", "6. Wrap Up"), "missing_section"),
+        # Three habits of a real local model, from before the prompt told it these rules.
+        (lambda t: t.replace("**1. Incident", "**Incident"), "missing_section"),
+        (lambda t: t.replace("```spl", "```sql"), "unsafe_spl"),
+        (lambda t: t.replace("src_ip=", "source_ip="), "unsafe_spl"),
         (lambda t: t + "\n\n" + t, "duplicate_section"),
         (lambda t: t.replace("| stats count", "| delete"), "unsafe_spl"),
         (lambda t: t.replace("Type: dos", "Type: normal"), "section_2_body_mismatch"),
@@ -1069,3 +1073,55 @@ def test_reordered_sections_are_rejected():
         )
         == "sections_out_of_order"
     )
+
+
+@pytest.mark.parametrize("source_ip", ["192.168.1.47", "2001:db8::4f", "unknown"])
+def test_a_draft_that_does_what_the_message_says_is_accepted(source_ip):
+    """What the check wants, the AI has to be told. While it was not, every draft of a real
+    local model was refused: first for its titles, then for its queries."""
+
+    title_lines = [f"**{section}**" for section in REQUIRED_SECTIONS]
+
+    class DoesWhatTheMessageSays:
+        def invoke(self, payload):
+            self.message = payload["messages"][0][1]
+
+            def shown(start, end):
+                return self.message.split(start)[1].split(end)[0]
+
+            bodies = [
+                "Written by the test model.",
+                shown("<BEGIN_VALIDATED_CLASSIFICATION>\n", "<END_VALIDATED_CLASSIFICATION>"),
+                shown("<BEGIN_VALIDATED_EVIDENCE>\n", "<END_VALIDATED_EVIDENCE>"),
+                "1. Check the source.",
+                shown("in the same form as these two:\n", "\n\n"),
+                "P2 - Escalate.",
+            ]
+            titles = [line for line in self.message.splitlines() if line in title_lines]
+            draft = [f"{title}\n{body}" for title, body in zip(titles, bodies, strict=True)]
+            return {"messages": [SimpleNamespace(content="\n\n".join(draft))]}
+
+    model = DoesWhatTheMessageSays()
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip=source_ip, provider="ollama", agent_executor=model, timestamp=WHEN
+    )
+
+    assert "Written by the test model." in ticket
+    for prompt in (SYSTEM_PROMPT, model.message):
+        assert [line for line in prompt.splitlines() if line.startswith("**")] == title_lines
+
+
+def test_the_prompt_names_only_commands_that_the_check_accepts():
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    commands = SYSTEM_PROMPT.split("use only these commands: ")[1].split(".\n")[0].split(", ")
+
+    def refusal(command):
+        return _ticket_rejection_reason(
+            template.replace("| stats count", f"| {command} count"),
+            SAMPLE_BUNDLE,
+            source_ip="192.168.1.47",
+            deterministic_ticket=template,
+        )
+
+    assert "stats" in commands
+    assert [command for command in commands if refusal(command)] == []
