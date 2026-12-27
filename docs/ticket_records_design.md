@@ -75,10 +75,11 @@ same computer. No real provider, lookup service or LangSmith server was contacte
 
 **Goals**
 
-- For tickets stored from now on, say who wrote the text and, if an AI was asked but the
+- For tickets stored from now on, say who wrote the text and, if an AI was chosen but the
   template was used, why.
 - Say which lookups were tried, and whether they asked about the ticket's own source IP.
-- Make fallbacks countable by provider, model and reason.
+- Make fallbacks countable by provider, model and reason, and count the tickets for which
+  the app asked no AI apart from them.
 - Add no new copy of alert data, and set a clear rule for how long each kind is kept.
 
 **Non-goals**
@@ -121,17 +122,30 @@ reviews:
 | Field | Values | Why it is kept |
 |---|---|---|
 | `ticket_id` | The number the database gave the ticket | Links the two |
-| `outcome` | `template` (asked for), `ai` (draft accepted), `fallback` (AI asked, template used) | Who wrote the text |
-| `provider` | `template`, `ollama`, `openai`, `anthropic`, `unknown` | Which service was asked |
+| `outcome` | `template`, `not_asked`, `fallback` or `ai`; see the next table | Who wrote the text, and whether an AI was asked |
+| `provider` | `template`, `ollama`, `openai`, `anthropic`, `unknown` | Which one was chosen |
 | `model` | `mistral`, `gpt-4o`, `claude-sonnet-4-5`, `unknown` | Which model was asked |
-| `reason` | A reason code; `fallback` only | Why the template was used |
-| `failure` | A failure code; `provider_error` only | Tells a timeout from a missing key |
+| `reason` | A reason code | Why the template was used although an AI was chosen |
+| `failure` | A failure code | Tells a timeout from a missing key |
 | `configured_server` | `this_computer` or `other` | Where the settings pointed. Read from Ollama's address; always `other` for OpenAI and Anthropic |
 | `lookups_allowed` | Yes or no | Tells "none tried" from "not allowed" |
 | `writer_version` | A whole number | Raised when a field, a code or a check changes, so counts made under different rules are not mixed |
 
-For a template ticket, only `ticket_id`, `outcome`, `provider` and `writer_version` are
-filled in.
+The outcome decides which fields are filled in, besides `ticket_id`, `outcome`, `provider`
+and `writer_version`, which always are:
+
+| Outcome | What happened | Also filled in |
+|---|---|---|
+| `template` | The template was chosen | Nothing |
+| `not_asked` | An AI was chosen, but the app did not ask it for this ticket and used the template | `reason` |
+| `fallback` | The app asked the AI, got no draft it could accept, and used the template | `model`, `reason`, `configured_server`, `lookups_allowed`, and `failure` if the reason is `provider_error` |
+| `ai` | The app asked the AI and accepted its draft | `model`, `configured_server`, `lookups_allowed` |
+
+- **Asked** means that the app started a run with the provider. That is no proof of a
+  request: without an API key, the run ends before anything is sent (`no_key`).
+- **`not_asked` is the app's own decision,** not a failure of the provider named beside it.
+  There was no run, so there is no model, no failure and no lookup, and it never counts as
+  a request to that provider.
 
 `ticket_lookups` holds one row for each lookup tried, at most four per ticket. A lookup
 over the limit is refused before it runs, so it gets no row.
@@ -149,14 +163,17 @@ The ticket's number is the primary key of `ticket_provenance`, which refers to `
 
 ### Codes
 
-**Reason.** Twelve say which check the AI's draft failed: `not_a_string`, `empty`,
-`oversized`, `missing_section`, `preamble_before_first_section`, `sections_out_of_order`,
-`duplicate_section`, `unsafe_spl`, `section_2_body_mismatch`, `section_3_body_mismatch`,
-`raw_shap_reference` and `raw_shap_value_leak`. Two say that there was no draft:
-`provider_error`, and `no_source_address`, for which the app does not ask the AI. These are
-the codes `src/agent.py` logs today.
+**Reason.** These are the codes `src/agent.py` logs today:
 
-**Failure,** when there was no draft:
+- **For `fallback`,** twelve say which check the AI's draft failed: `not_a_string`, `empty`,
+  `oversized`, `missing_section`, `preamble_before_first_section`, `sections_out_of_order`,
+  `duplicate_section`, `unsafe_spl`, `section_2_body_mismatch`, `section_3_body_mismatch`,
+  `raw_shap_reference` and `raw_shap_value_leak`. One, `provider_error`, says that there
+  was no draft.
+- **For `not_asked`,** there is one: `no_source_address`. Every search in a ticket needs the
+  source address, so for an alert without one the app does not ask.
+
+**Failure,** for `provider_error`:
 
 | Code | When |
 |---|---|
@@ -205,8 +222,9 @@ check every value each time. The warning about a missing record goes through the
 checks.
 
 - **A code** must be on its list. What is written is the list's own text, never the
-  caller's. A code that is not listed becomes `unknown` if its list has that value. The
-  names of events and components are codes too.
+  caller's. A code that is not listed becomes `unknown` if its list has that value. A reason
+  must be one of those listed for the ticket's outcome. The names of events and components
+  are codes too.
 - **A yes/no or a count** must really be one, and within its limits: a position from 1 to
   4, at most four lookups, a duration of at most one day.
 - **An ID** is accepted only inside the type its store returns after a commit, and only
@@ -223,10 +241,11 @@ This was tried on a throwaway version of both writers. Twelve values that must n
 through were put in each of its fields and passed as each ID. None got through.
 
 The database itself checks what will not change: `outcome`, the yes/no values, the
-positions, and that `reason` and `failure` are filled in exactly when they should be. It
-does not repeat the longer lists, because every new code would then mean changing the
-table in each existing database. SQLite can change a check only from version 3.53 on
-(tested); with an older one, the table has to be rebuilt.
+positions, and that each outcome fills in its own fields and no others (tested). It does
+not repeat the longer lists, because every new code would then mean changing the table in
+each existing database. SQLite can change a check only from version 3.53 on (tested); with
+an older one, the table has to be rebuilt. That lookups belong to an AI run is left to the
+function that writes both tables.
 
 ### What a Record Does Not Prove
 
@@ -238,11 +257,12 @@ table in each existing database. SQLite can change a check only from version 3.5
   `no_answer`, the data may or may not have left. The lookup library raises the same
   error for "never connected" and "cut off after the query arrived" (tested). After a
   response, something answered, but perhaps not the provider or the service.
-- **How many requests were made.** The record does not count them. What the app allows is
-  fixed. With lookups on, the AI has at most six turns, and each is one HTTP request,
-  because its client neither sends a failed one again nor follows a redirect. With lookups
-  off, it has one turn, for which OpenAI's and Anthropic's clients may send up to three
-  requests. A proxy or gateway may repeat a request without the app seeing it.
+- **How many requests were made.** For `template` and `not_asked`, none. For the others, the
+  record does not count them, but what the app allows is fixed. With lookups on, the AI has
+  at most six turns, and each is one HTTP request, because its client neither sends a failed
+  one again nor follows a redirect. With lookups off, it has one turn, for which OpenAI's
+  and Anthropic's clients may send up to three requests. A proxy or gateway may repeat a
+  request without the app seeing it.
 
 ### Never Recorded
 
@@ -309,7 +329,8 @@ Existing databases need no migration, and older versions of the app ignore the n
 ### Showing It
 
 - **On the command line** (Phase 1): `python -m src.feedback origins` counts tickets by
-  provider, model, outcome and reason, including those not recorded. `--ticket 12` prints
+  provider, model, outcome and reason, including those not recorded. A provider's runs are
+  its `ai` and `fallback` tickets; `not_asked` has a count of its own. `--ticket 12` prints
   the record of one ticket.
 - **Not where analysts decide.** Triage, the review queue and the downloaded ticket stay
   as they are. "Written by AI" could make a reviewer decide differently. Reviews are
@@ -345,7 +366,7 @@ plus:
 | Event | Fields |
 |---|---|
 | `scoring_finished` | `connections`, `alerts`, `duration_ms`. One per request or replay, not one per connection. A stream consumer writes one at each day change and when it stops |
-| `ticket_stored` | `ticket_id` and `record`. Only if `record` is `saved`: `outcome`, `provider`, `model`, `reason`, `failure`, `lookups` (how many) and `duration_ms` of the AI run |
+| `ticket_stored` | `ticket_id` and `record`. Only if `record` is `saved`: `outcome`, `provider`, and the record's `model`, `reason` and `failure` if it has them. Only for `ai` and `fallback`: `lookups` (how many) and `duration_ms` of the AI run |
 | `ticket_repeated` | `ticket_id` of the stored ticket, and nothing about the new run |
 | `triage_failed` | `stage`, `failure` |
 | `review_stored` | `ticket_id`, `review_id`, `disposition` |
@@ -475,6 +496,9 @@ the whole `state` folder.
 
 - **Origin:** every outcome, reason and failure gives the right record, and an error that
   is not listed gives `unknown`. The returned text is the same as today's.
+- **No AI asked:** an alert without a source address gives `not_asked` with its reason. No
+  client is made, and the record, its event and the counts show no model, failure, lookup
+  or run.
 - **Lookups:** every result code; the limit of four; lookups made before a provider
   failure are kept; the ticket's own address against another one.
 - **Privacy:** markers that look like valid values (`192.0.2.1`, `2001:db8::1`,
