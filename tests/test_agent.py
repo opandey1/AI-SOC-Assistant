@@ -21,6 +21,7 @@ from src.agent import (
     build_agent,
     drop_old_tracing_variables,
     generate_incident_ticket,
+    initialize_llm,
     lookup_cve,
     lookup_ip_reputation,
     render_template_ticket,
@@ -310,7 +311,8 @@ def ai_server(monkeypatch):
     """A stand-in for OpenAI, Anthropic and Ollama on this computer, used by their real clients.
 
     Returns the replies to give, each an HTTP status, a ticket or None, and the requests it got.
-    When the replies run out it asks for a lookup every time. A redirect leads back to it.
+    When the replies run out it asks for a lookup every time. A redirect leads back to it. It
+    refuses a key that it does not know.
     """
 
     replies, requests = [], []
@@ -320,6 +322,9 @@ def ai_server(monkeypatch):
             self.rfile.read(int(self.headers["Content-Length"]))
             requests.append(self.path)
             reply = replies.pop(0) if replies else None
+            key = self.headers.get("Authorization") or self.headers.get("X-Api-Key")
+            if key not in ("Bearer test-only", "test-only", None):  # Ollama's client sends none
+                reply = 401
             failed = isinstance(reply, int)
             body = json.dumps({} if failed else _ai_reply(reply)).encode()
             self.send_response(reply if failed else 200)
@@ -425,6 +430,84 @@ def test_a_redirected_lookup_is_a_failed_one(monkeypatch, status, lookup, value)
 
     assert lookup(value).endswith(f"Unexpected status {status}")
     assert len(sent) == 1
+
+
+ADDRESS_VARIABLES = {
+    "openai": ("OPENAI_API_BASE", "OPENAI_BASE_URL"),
+    "anthropic": ("ANTHROPIC_API_URL", "ANTHROPIC_BASE_URL"),
+    "ollama": ("OLLAMA_BASE_URL", "OLLAMA_HOST"),
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "path"),
+    [
+        ("openai", "/v1/chat/completions"),
+        ("anthropic", "/v1/messages"),
+        ("ollama", "/api/chat"),
+    ],
+)
+@pytest.mark.parametrize("both_set", [True, False])
+def test_langsmiths_gateway_never_gets_a_prompt(monkeypatch, ai_server, provider, path, both_set):
+    """Each address variable of a provider still works. If both are set, the first one wins."""
+
+    first, second = ADDRESS_VARIABLES[provider]
+    address = os.environ[first]
+    if both_set:
+        monkeypatch.setenv(second, "http://127.0.0.1:9")  # a closed port
+    else:
+        monkeypatch.delenv(first)
+        monkeypatch.setenv(second, address)
+    monkeypatch.setenv("LANGSMITH_GATEWAY", f"{address}/gateway")
+    monkeypatch.setenv("LANGSMITH_GATEWAY_API_KEY", "another-key")
+    replies, requests = ai_server
+    replies.append(AI_TICKET)
+    before = dict(os.environ)
+
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
+    )
+
+    assert (ticket, requests) == (AI_TICKET, [path])
+    assert dict(os.environ) == before
+
+
+@pytest.mark.parametrize("gateway", ["true", "https://gateway.example"])
+def test_without_an_address_a_cloud_client_uses_its_providers_own(monkeypatch, gateway):
+    """Compared with the address that each client has by itself. Nothing is sent."""
+
+    from anthropic import Anthropic
+    from openai import OpenAI
+
+    for variable in (*ADDRESS_VARIABLES["openai"], *ADDRESS_VARIABLES["anthropic"]):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    monkeypatch.setenv("LANGSMITH_GATEWAY", gateway)
+    monkeypatch.setenv("LANGSMITH_GATEWAY_API_KEY", "another-key")
+
+    openai, anthropic = initialize_llm("openai").root_client, initialize_llm("anthropic")._client
+
+    assert (openai.base_url, openai.api_key) == (OpenAI().base_url, "test-only")
+    assert (anthropic.base_url, anthropic.api_key) == (Anthropic().base_url, "test-only")
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_langsmiths_key_never_stands_in_for_a_missing_one(monkeypatch, ai_server, provider):
+    """The server knows only LangSmith's key here, so an AI ticket would mean that it got it."""
+
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("LANGSMITH_GATEWAY", "true")
+    monkeypatch.setenv("LANGSMITH_GATEWAY_API_KEY", "test-only")
+    replies, _ = ai_server
+    replies.append(AI_TICKET)
+
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip="192.168.1.47", provider=provider, timestamp=WHEN
+    )
+
+    assert ticket == TEMPLATE_TICKET
 
 
 @pytest.mark.parametrize("prefix", ["LANGSMITH", "LANGCHAIN"])

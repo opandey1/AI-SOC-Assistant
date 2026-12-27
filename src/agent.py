@@ -340,6 +340,11 @@ def _refuse_redirects(api_client: Any) -> None:
 def initialize_llm(provider: str = "ollama", *, retry: bool = True) -> Any:
     """Initialize the requested chat model provider.
 
+    OpenAI's and Anthropic's address and key are always passed on, read from the provider's own
+    variables in the order that LangChain and the clients use. For one that is missing,
+    LangChain would turn to ``LANGSMITH_GATEWAY``, perhaps set for another project: it would
+    send the evidence through LangSmith, or LangSmith's key to the provider.
+
     No client follows a redirect: it would send the evidence again, to an address that nobody
     configured. The OpenAI and Anthropic clients send a failed request up to twice more, unless
     ``retry`` is off. Ollama's client sends each request once.
@@ -350,14 +355,28 @@ def initialize_llm(provider: str = "ollama", *, retry: bool = True) -> Any:
         from langchain_anthropic import ChatAnthropic
 
         model = os.getenv("SOC_ANTHROPIC_MODEL", "claude-sonnet-4-5")
-        llm = ChatAnthropic(model=model, temperature=0.2, **retries)
+        address = os.getenv("ANTHROPIC_API_URL") or os.getenv("ANTHROPIC_BASE_URL")
+        llm = ChatAnthropic(
+            model=model,
+            temperature=0.2,
+            base_url=address or "https://api.anthropic.com",
+            api_key=os.getenv("ANTHROPIC_API_KEY") or "",
+            **retries,
+        )
         _refuse_redirects(llm._client)
         return llm
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 
         model = os.getenv("SOC_OPENAI_MODEL", "gpt-4o")
-        llm = ChatOpenAI(model=model, temperature=0.2, **retries)
+        address = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        llm = ChatOpenAI(
+            model=model,
+            temperature=0.2,
+            base_url=os.getenv("OPENAI_API_BASE") or address,
+            api_key=os.getenv("OPENAI_API_KEY") or "",
+            **retries,
+        )
         _refuse_redirects(llm.root_client)
         return llm
     if provider == "ollama":
