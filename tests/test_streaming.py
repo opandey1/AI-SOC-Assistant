@@ -1,6 +1,7 @@
 """Tests for transport-neutral replay and Kafka publishing contracts."""
 
 import json
+import sys
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -189,6 +190,40 @@ def test_a_repeated_event_shows_its_stored_ticket_and_says_so(monkeypatch, tmp_p
         "third draft",
         "",
     ]
+
+
+def test_an_event_without_a_source_address_gets_a_ticket_without_searches(
+    monkeypatch, tmp_path, caplog
+):
+    """From the Kafka message to the stored ticket. Only the detectors are replaced."""
+
+    payload = event_payload(ConnectionEvent("event-9", "now", "192.0.2.9", "test", _record()))
+    del payload["source_ip"]
+    runtime = SimpleNamespace(
+        preprocessor=SimpleNamespace(
+            feature_names=["feature"], scaler=SimpleNamespace(transform=pd.DataFrame.to_numpy)
+        ),
+        models=SimpleNamespace(random_forest=None, isolation_threshold=0.7),
+        explainer=None,
+        model_version="test",
+    )
+    monkeypatch.setattr(
+        "src.preprocess.transform_connection", lambda *args: (pd.Series({"feature": 1.0}), None)
+    )
+    monkeypatch.setattr("src.runtime.score_connection", lambda *args: _analysis(alert=True).score)
+    explain = SimpleNamespace(explain_connection=lambda **kwargs: {})
+    monkeypatch.setitem(sys.modules, "src.explain", explain)  # the real one loads SHAP
+    monkeypatch.setattr("src.agent.build_agent", lambda provider: pytest.fail("the AI was asked"))
+    store = FeedbackStore(tmp_path / "feedback.db")
+
+    process_event_stream(
+        [event_from_payload(payload)], runtime=runtime, provider="ollama", store=store
+    )
+
+    (ticket,) = store.list_tickets()
+    assert "1. Establish the source address first" in ticket.ticket_text
+    assert not any(word in ticket.ticket_text for word in ("unknown", "src_ip", "index="))
+    assert "reason=no_source_address" in caplog.text
 
 
 @pytest.mark.parametrize("value", ["-0.1", "1.1", "nan", "inf"])

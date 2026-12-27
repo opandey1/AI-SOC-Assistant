@@ -152,8 +152,9 @@ The ticket's number is the primary key of `ticket_provenance`, which refers to `
 **Reason.** Twelve say which check the AI's draft failed: `not_a_string`, `empty`,
 `oversized`, `missing_section`, `preamble_before_first_section`, `sections_out_of_order`,
 `duplicate_section`, `unsafe_spl`, `section_2_body_mismatch`, `section_3_body_mismatch`,
-`raw_shap_reference` and `raw_shap_value_leak`. The last, `provider_error`, says that
-there was no draft. These are the codes `src/agent.py` logs today.
+`raw_shap_reference` and `raw_shap_value_leak`. Two say that there was no draft:
+`provider_error`, and `no_source_address`, for which the app does not ask the AI. These are
+the codes `src/agent.py` logs today.
 
 **Failure,** when there was no draft:
 

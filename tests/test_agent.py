@@ -1136,6 +1136,41 @@ def test_a_search_outside_the_query_section_is_refused(next_title, text):
     assert _refusal(f"{template}\n\n{text}") == "unsafe_spl"
 
 
+@pytest.mark.parametrize("src_ip", [None, "", "unknown"])
+def test_without_a_source_address_the_ai_is_not_asked(caplog, src_ip):
+    """It would search for the word "unknown", or for an address that it made up."""
+
+    class NeverAsked:
+        def invoke(self, payload):
+            raise AssertionError("the AI was asked")
+
+    bundle = {key: value for key, value in SAMPLE_BUNDLE.items() if key != "source_ip"}
+
+    ticket = generate_incident_ticket(
+        bundle, src_ip=src_ip, provider="ollama", agent_executor=NeverAsked(), timestamp=WHEN
+    )
+
+    assert ticket == render_template_ticket(bundle, timestamp=WHEN)
+    assert "1. Establish the source address first" in ticket
+    assert not any(word in ticket for word in ("unknown", "src_ip", "```", "index="))
+    assert "provider=ollama reason=no_source_address" in caplog.text
+
+
+@pytest.mark.parametrize("address", ["203.0.113.9", "192.168.1.47"])
+def test_an_address_that_the_alert_does_not_have_is_refused(address):
+    bundle = {key: value for key, value in SAMPLE_BUNDLE.items() if key != "source_ip"}
+
+    assert (
+        _ticket_rejection_reason(
+            render_template_ticket(bundle, src_ip=address, timestamp=WHEN),
+            bundle,
+            source_ip="unknown",
+            deterministic_ticket=render_template_ticket(bundle, timestamp=WHEN),
+        )
+        == "unsafe_spl"
+    )
+
+
 def test_reordered_sections_are_rejected():
     """Section order carries meaning: evidence must follow the classification it explains."""
 
