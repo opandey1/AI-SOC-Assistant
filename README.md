@@ -110,7 +110,8 @@ Those drivers become plain-English evidence in the generated ticket:
 See the full [sample ticket](docs/sample_ticket.md) and the underlying
 [SHAP evidence bundle](docs/evaluation/holdout/shap_example_output.json). Every ticket has six
 sections: summary, classification, evidence, containment steps, Splunk SPL queries and an
-escalation recommendation.
+escalation recommendation. An alert without a source address always gets the template ticket. It
+has no query, and its first step is to establish the source.
 
 ## Analyst Workflow and Governance
 

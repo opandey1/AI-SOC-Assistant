@@ -9,6 +9,7 @@ import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ _READ_ONLY_SPL_COMMANDS = {
     "where",
 }
 _SPL_FENCE_RE = re.compile(r"```spl[ \t]*\r?\n(.*?)\r?\n```", re.IGNORECASE | re.DOTALL)
+_SEARCH_MARK_RE = re.compile(r"```|~~~|\||\b(?:index|sourcetype)\s*=", re.IGNORECASE)
 _SPL_INDEX_SOURCE_RE = re.compile(
     r'^\s*(?:search\s+)?index\s*=\s*(?:"[A-Za-z0-9_.:\-]+"|[A-Za-z0-9_.:\-]+)' r"(?:\s+|$)",
     re.IGNORECASE,
@@ -610,10 +612,12 @@ def render_template_ticket(
     isolation_risk = _percent(shap_bundle.get("isolation_risk"))
     fused_confidence = _percent(shap_bundle.get("fused_confidence"))
     evidence = _render_evidence(shap_bundle, isolation_only=isolation_only)
+    has_source = source_ip != "unknown"
+    origin = f"from {source_ip}" if has_source else "without a source address"
 
     if isolation_only:
         summary = (
-            f"Connection telemetry from {source_ip} was flagged as a behavioral anomaly at "
+            f"Connection telemetry {origin} was flagged as a behavioral anomaly at "
             f"{detected_at}. Random Forest classified it as {rf_class} with {rf_confidence} "
             f"family confidence, while Isolation Forest measured {isolation_risk} anomaly risk "
             "and crossed its configured threshold. The alert requires analyst validation."
@@ -625,7 +629,7 @@ def render_template_ticket(
         )
     elif alert_reason == "both":
         summary = (
-            f"Connection telemetry from {source_ip} was flagged as suspicious at {detected_at}. "
+            f"Connection telemetry {origin} was flagged as suspicious at {detected_at}. "
             f"Random Forest classified the activity as {rf_class} with {rf_confidence} family "
             f"confidence. Isolation Forest also measured {isolation_risk} anomaly risk; the "
             f"fused anomaly confidence was {fused_confidence}, requiring analyst validation and "
@@ -639,12 +643,36 @@ def render_template_ticket(
         )
     else:
         summary = (
-            f"Connection telemetry from {source_ip} was flagged as suspicious at {detected_at}. "
+            f"Connection telemetry {origin} was flagged as suspicious at {detected_at}. "
             f"Random Forest classified the activity as {rf_class} with {rf_confidence} family "
             "confidence, requiring analyst validation and containment triage."
         )
         classification = (
             f"- Type: {rf_class}\n" f"- Random Forest family confidence: {rf_confidence}"
+        )
+
+    if has_source:
+        containment = f"""1. Validate whether {source_ip} maps to an expected internal asset or approved scanner.
+2. Review recent authentication, connection, and firewall events involving the source and destination pair.
+3. Temporarily restrict the source if the activity is unauthorized or recurring.
+4. Preserve packet, flow, and endpoint evidence before remediation."""
+        queries = f"""```spl
+index=network sourcetype=firewall src_ip="{source_ip}" earliest=-24h
+| stats count, values(action), values(dest_ip), values(dest_port), values(app) by src_ip
+```
+
+```spl
+index=network sourcetype=ids src_ip="{source_ip}" earliest=-24h
+| table _time signature severity src_ip dest_ip dest_port
+```"""
+    else:
+        containment = f"""1. Establish the source address first; this alert does not include one. Look for the connection in the sensor, firewall, and flow records around {detected_at}.
+2. Do not block or isolate any address until those records confirm the source.
+3. Preserve packet, flow, and endpoint evidence before remediation.
+4. Once the source is confirmed, validate whether it maps to an expected internal asset or approved scanner, and restrict it only if the activity is unauthorized or recurring."""
+        queries = (
+            "None yet, because a search needs the source address. Once it is confirmed, search the "
+            "firewall and IDS events for it."
         )
 
     # Section titles are emitted bold and followed by a blank line. A bare "1. Title"
@@ -666,22 +694,11 @@ def render_template_ticket(
 
 **4. Immediate Containment Steps**
 
-1. Validate whether {source_ip} maps to an expected internal asset or approved scanner.
-2. Review recent authentication, connection, and firewall events involving the source and destination pair.
-3. Temporarily restrict the source if the activity is unauthorized or recurring.
-4. Preserve packet, flow, and endpoint evidence before remediation.
+{containment}
 
 **5. Investigation Queries**
 
-```spl
-index=network sourcetype=firewall src_ip="{source_ip}" earliest=-24h
-| stats count, values(action), values(dest_ip), values(dest_port), values(app) by src_ip
-```
-
-```spl
-index=network sourcetype=ids src_ip="{source_ip}" earliest=-24h
-| table _time signature severity src_ip dest_ip dest_port
-```
+{queries}
 
 **6. Escalation Recommendation**
 
@@ -773,6 +790,11 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
     # Macros, dashboard tokens, and subsearches widen execution beyond the visible query.
     if any(token in query for token in ("`", "$", "[", "]", ";")):
         return False
+    # Where one search goes on in the next line, there is a pipe at the break. Without one, the
+    # next line may be a second search, and the checks below would take it for part of the first.
+    lines = [line.strip() for line in query.splitlines() if line.strip()]
+    if not all(line.endswith("|") or after.startswith("|") for line, after in pairwise(lines)):
+        return False
 
     segments = query.split("|")
     base_search = segments[0].strip()
@@ -780,13 +802,12 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
         return False
     if re.search(r"\b(?:OR|NOT)\b", base_search, re.IGNORECASE):
         return False
-    if source_ip != "unknown":
-        bound_source = re.compile(
-            rf'\bsrc_ip\s*=\s*"{re.escape(source_ip)}"(?=\s|$)',
-            re.IGNORECASE,
-        )
-        if not bound_source.search(base_search):
-            return False
+    bound_source = re.compile(
+        rf'\bsrc_ip\s*=\s*"{re.escape(source_ip)}"(?=\s|$)',
+        re.IGNORECASE,
+    )
+    if not bound_source.search(base_search):
+        return False
 
     for segment in segments[1:]:
         match = re.match(r"\s*([A-Za-z][A-Za-z0-9_-]*)\b", segment)
@@ -798,9 +819,20 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
     return True
 
 
-def _valid_spl_fences(ticket: str, source_ip: str) -> bool:
-    queries = _SPL_FENCE_RE.findall(ticket)
-    if not queries or ticket.count("```") != 2 * len(queries):
+def _valid_spl_blocks(ticket: str, section_positions: list[int], source_ip: str) -> bool:
+    """Whether every search in the ticket stands in section 5, in a block of its own.
+
+    An analyst may copy anything that looks like a search. So other text in section 5, or a search
+    in another section, is refused too, because nothing would check it.
+    """
+
+    start, end = section_positions[4:6]
+    section = ticket[start + len(REQUIRED_SECTIONS[4]) : end]
+    queries = _SPL_FENCE_RE.findall(section)
+    # Besides its blocks, the section may have only the marks around this title and the next one.
+    if not queries or not re.fullmatch(r"[\s#*]*", _SPL_FENCE_RE.sub("", section)):
+        return False
+    if _SEARCH_MARK_RE.search(ticket[:start] + ticket[end:]):
         return False
     return all(_valid_spl_query(query, source_ip) for query in queries)
 
@@ -835,7 +867,7 @@ def _ticket_rejection_reason(
         return "sections_out_of_order"
     if any(stripped.count(section) != 1 for section in REQUIRED_SECTIONS):
         return "duplicate_section"
-    if not _valid_spl_fences(stripped, source_ip):
+    if not _valid_spl_blocks(stripped, section_positions, source_ip):
         return "unsafe_spl"
 
     deterministic_positions = [deterministic_ticket.find(section) for section in REQUIRED_SECTIONS]
@@ -905,6 +937,11 @@ def generate_incident_ticket(
     fallback = render_template_ticket(shap_bundle, src_ip=source_ip, timestamp=detected_at)
     active_provider = provider or os.getenv("SOC_LLM_PROVIDER", "ollama")
     if active_provider == "template":
+        return fallback
+    if source_ip == "unknown":
+        # Every search needs the address, and a model that has none searches for one it made up.
+        # The template says to establish the source first.
+        _log_fallback(active_provider, "no_source_address")
         return fallback
 
     safe_bundle = _bundle_for_llm(shap_bundle, source_ip)
