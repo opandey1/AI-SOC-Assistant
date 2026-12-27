@@ -661,7 +661,7 @@ index=network sourcetype=ids src_ip="{source_ip}" earliest=-24h
 | table _time signature severity src_ip dest_ip dest_port
 ```"""
     else:
-        containment = f"""1. Establish the source address first; this alert does not include one. Look for the connection in the sensor, firewall, and flow records around {detected_at}.
+        containment = """1. Establish the source address first; this alert does not include one. Look for the connection in the sensor, firewall, and flow records around the time it was observed, which can be well before this ticket was written.
 2. Do not block or isolate any address until those records confirm the source.
 3. Preserve packet, flow, and endpoint evidence before remediation.
 4. Once the source is confirmed, validate whether it maps to an expected internal asset or approved scanner, and restrict it only if the activity is unauthorized or recurring."""
