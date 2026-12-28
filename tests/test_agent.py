@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import re
 import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1129,12 +1130,22 @@ def test_provider_failure_is_logged_before_falling_back(caplog):
     assert "RuntimeError" in caplog.text
 
 
+def _with_two_titles_swapped(ticket):
+    steps, escalation = "4. Immediate Containment Steps", "6. Escalation Recommendation"
+    return ticket.replace(steps, "?").replace(escalation, steps).replace("?", escalation)
+
+
 @pytest.mark.parametrize(
     "mutate,expected_reason",
     [
         (lambda t: None, "not_a_string"),
         (lambda t: "   ", "empty"),
         (lambda t: t.replace("6. Escalation Recommendation", "6. Wrap Up"), "missing_section"),
+        # Three habits of a real local model, from before the prompt told it these rules.
+        (lambda t: t.replace("**1. Incident", "**Incident"), "missing_section"),
+        (lambda t: t.replace("```spl", "```sql"), "unsafe_spl"),
+        (lambda t: t.replace("src_ip=", "source_ip="), "unsafe_spl"),
+        (_with_two_titles_swapped, "sections_out_of_order"),
         (lambda t: t + "\n\n" + t, "duplicate_section"),
         (lambda t: t.replace("| stats count", "| delete"), "unsafe_spl"),
         (lambda t: t.replace("Type: dos", "Type: normal"), "section_2_body_mismatch"),
@@ -1151,6 +1162,10 @@ def test_provider_failure_is_logged_before_falling_back(caplog):
         (lambda t: t.replace("P2 -", "shap_value noted below.\nP2 -"), "raw_shap_reference"),
         (
             lambda t: t.replace("P2 -", "Contribution 0.123456789 observed.\nP2 -"),
+            "raw_shap_value_leak",
+        ),
+        (
+            lambda t: t.replace("P2 -", "The contribution was 0.123456789.\nP2 -"),
             "raw_shap_value_leak",
         ),
     ],
@@ -1173,6 +1188,12 @@ def _refusal(ticket, bundle=SAMPLE_BUNDLE):
     return _ticket_rejection_reason(
         ticket, bundle, source_ip="192.168.1.47", deterministic_ticket=template
     )
+
+
+@pytest.mark.parametrize("number", ["10.123456789", "0.1234567891", "0.123456789.5"])
+def test_a_raw_shap_number_inside_another_one_is_no_leak(number):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    assert _refusal(template.replace("P2 -", f"It took {number}.\nP2 -")) is None
 
 
 SOURCE = 'src_ip="192.168.1.47"'
@@ -1499,3 +1520,293 @@ def test_reordered_sections_are_rejected():
         )
         == "sections_out_of_order"
     )
+
+
+@pytest.mark.parametrize("source_ip", ["192.168.1.47", "2001:db8::4f"])
+def test_a_draft_that_does_what_the_message_says_is_accepted(source_ip):
+    """What the check wants, the AI has to be told. While it was not, every draft of a real
+    local model was refused: first for its titles, then for its queries."""
+
+    title_lines = [f"**{section}**" for section in REQUIRED_SECTIONS]
+
+    class DoesWhatTheMessageSays:
+        def invoke(self, payload):
+            self.message = payload["messages"][0][1]
+
+            def shown(start, end):
+                return self.message.split(start)[1].split(end)[0]
+
+            bodies = [
+                "Written by the test model.",
+                shown("<BEGIN_VALIDATED_CLASSIFICATION>\n", "<END_VALIDATED_CLASSIFICATION>"),
+                shown("<BEGIN_VALIDATED_EVIDENCE>\n", "<END_VALIDATED_EVIDENCE>"),
+                "1. Check the source.",
+                shown("in the same form as these two:\n", "\n\n"),
+                "P2 - Escalate.",
+            ]
+            titles = [line for line in self.message.splitlines() if line in title_lines]
+            draft = [f"{title}\n{body}" for title, body in zip(titles, bodies, strict=True)]
+            return {"messages": [SimpleNamespace(content="\n\n".join(draft))]}
+
+    model = DoesWhatTheMessageSays()
+    ticket = generate_incident_ticket(
+        SAMPLE_BUNDLE, src_ip=source_ip, provider="ollama", agent_executor=model, timestamp=WHEN
+    )
+
+    assert "Written by the test model." in ticket
+    for prompt in (SYSTEM_PROMPT, model.message):
+        assert [line for line in prompt.splitlines() if line.startswith("**")] == title_lines
+
+
+def _with(old, new):
+    return lambda ticket: ticket.replace(old, new)
+
+
+def _without_evidence_line(number):
+    def change(ticket):
+        start, end = (ticket.index(REQUIRED_SECTIONS[section]) for section in (2, 3))
+        lines = [line for line in ticket[start:end].splitlines() if line.startswith("- ")]
+        return ticket.replace(f"{lines[number]}\n", "")
+
+    return change
+
+
+def _with_number_of_queries(number):
+    queries = "\n\n".join([f"```spl\n{QUERY}\n```"] * number)
+    return lambda ticket: re.sub("```spl.*```", queries, ticket, flags=re.DOTALL)
+
+
+# What the prompt demands and the check enforces. Each reason comes with drafts that are refused for
+# it. Under None are drafts much like them that do what is demanded, and are accepted.
+ENFORCED = {
+    "these six sections, in this order": {
+        "missing_section": [_with("6. Escalation Recommendation", "6. Wrap Up")],
+        "duplicate_section": [_with("P2 -", "See 1. Incident Summary.\nP2 -")],
+        "sections_out_of_order": [_with_two_titles_swapped],
+        None: [_with("P2 -", "See the summary.\nP2 -")],
+    },
+    "Copy each title line exactly as shown, with its number": {
+        "missing_section": [
+            _with("**1. Incident", "**Incident"),
+            _with("6. Escalation Recommendation", "6. Escalation recommendation"),
+        ],
+        "section_2_body_mismatch": [_with("Classification**", "Classification** (dos)")],
+        "section_3_body_mismatch": [_with("Evidence**", "Evidence** (SHAP)")],
+        "unsafe_spl": [_with("Queries**", "Queries** (Splunk)")],
+    },
+    "the validated Classification text, copied word for word, with nothing added": {
+        "section_2_body_mismatch": [
+            _with("Type: dos", "Type: DoS"),
+            _with("- Type: dos", "- Type: dos\n- Severity: high"),
+        ],
+        None: [_with("- Type: dos\n", "\n  - Type: dos\n\n")],
+    },
+    "Evidence text, copied word for word from its first line to its last, with nothing added": {
+        "section_3_body_mismatch": [
+            _with("- flag_S0", "- The flag_S0"),
+            _with("- flag_S0", "These features stand out:\n- flag_S0"),
+            _without_evidence_line(0),
+            _without_evidence_line(-1),
+        ],
+        None: [_with("- flag_S0", "\n  - flag_S0")],
+    },
+    "Put each query in a code block of its own that opens with ```spl": {
+        "unsafe_spl": [
+            _with("```spl", "```sql"),
+            _with("```spl", "```"),
+            _with("```\n\n```spl\n", ""),
+        ],
+        None: [_with("```spl", "```SPL")],
+    },
+    # Only that section 5 has a query. That Splunk can run it is a wish, in the other table.
+    "Splunk SPL queries that follow the query rules below": {
+        "unsafe_spl": [_with_number_of_queries(0)],
+        None: [_with_number_of_queries(1)],
+    },
+    "with no text around the blocks": {
+        "unsafe_spl": [
+            _with("```spl", "Firewall events:\n```spl"),
+            _with("```\n\n**6.", "```\nThen look at the results.\n\n**6."),
+        ],
+        None: [_with("```\n\n```spl", "```\n```spl")],
+    },
+    "nor a query, a code block or a | outside section 5": {
+        "unsafe_spl": [
+            _with("P2 -", "Search index=network.\nP2 -"),
+            _with("P2 -", "Search status=404.\nP2 -"),
+            _with("P2 -", 'Search src_ip="203.0.113.9".\nP2 -'),
+            _with("P2 -", "```\nnetstat -an\n```\nP2 -"),
+            _with("P2 -", "Run this:\n\n    netstat -an\n\nP2 -"),
+            _with("P2 -", "Run `netstat -an`.\nP2 -"),
+            _with("P2 -", "P2 | P3 -"),
+        ],
+        None: [
+            _with("P2 -", "Look for 203.0.113.9 in the firewall logs.\nP2 -"),
+            _with("P2 -", "Run netstat -an.\nP2 -"),
+            _with("P2 -", "Isolate `192.168.1.47` (confidence = 97%).\nP2 -"),
+            _with("P2 -", "P2 / P3 -"),
+        ],
+    },
+    "Start each query with index= and the full name of one index, without wildcards": {
+        "unsafe_spl": [
+            _with("index=network ", ""),
+            _with("index=network", "index=*"),
+            _with("index=network", "index=net*"),
+            _with("index=network", "index IN (network, dns)"),
+            _with(" earliest", " index=* earliest"),
+            _with(" earliest", " index=dns earliest"),
+        ],
+        None: [
+            _with("index=network", 'index = "network"'),
+            _with(" earliest", " host=* earliest"),
+        ],
+    },
+    'put src_ip="<source IP>" before the first |': {
+        "unsafe_spl": [
+            _with("src_ip=", "source_ip="),
+            _with("src_ip=", "dest.src_ip="),
+            _with(SOURCE, 'src_ip="203.0.113.9"'),
+            _with(f" {SOURCE}", ""),
+            _with(f"{SOURCE} earliest=-24h", f"earliest=-24h\n| search {SOURCE}"),
+            _with(" earliest", ' src_ip="203.0.113.9" earliest'),
+        ],
+        None: [
+            _with(f"{SOURCE} earliest=-24h", 'earliest=-24h src_ip = "192.168.1.47"'),
+            _with(" earliest", ' dest_ip="203.0.113.9" earliest'),
+        ],
+    },
+    "Start each further line of a query with |": {
+        "unsafe_spl": [
+            _with("\n| table", "\nuser=admin\n| table"),
+            _with("\n| table", "\n| table user\nwhere user=admin\n| table"),
+        ],
+        None: [
+            _with("\n| table", " user=admin | table"),
+            _with("\n| table", "\n| table user\n| where user=admin\n| table"),
+        ],
+    },
+    "After a |, use only these commands": {
+        "unsafe_spl": [_with("| stats", "| delete"), _with("| table", "| makeresults")],
+        None: [_with("| stats", "| STATS")],
+    },
+    "Do not use OR, NOT, macros, $ tokens, subsearches in [ ], semicolons or a | inside quotes": {
+        "unsafe_spl": [
+            _with(" earliest", " OR earliest"),
+            _with(" earliest", " NOT earliest"),
+            *(_with("| stats count", f"| stats count {mark}") for mark in "`$[];"),
+            _with(" earliest", ' app="a|stats b" earliest'),
+            _with("| stats count", '| search app="a|stats b"\n| stats count'),
+        ],
+        None: [
+            _with(" earliest", " AND earliest"),
+            _with(" earliest", ' app="a stats b" earliest'),
+            _with("| stats count", '| search app="a stats b"\n| stats count'),
+        ],
+    },
+    "NEVER print raw mathematical shap_value floats, nor the name shap_value or SHAP value": {
+        "raw_shap_reference": [
+            _with("P2 -", "Its shap_value is high.\nP2 -"),
+            _with("P2 -", "Its SHAP value is high.\nP2 -"),
+        ],
+        "raw_shap_value_leak": [_with("P2 -", "It added 0.123456789.\nP2 -")],
+        None: [_with("P2 -", "SHAP ranks it first.\nP2 -")],
+    },
+    "output only the incident ticket": {
+        "preamble_before_first_section": [lambda ticket: f"Here is the ticket.\n{ticket}"],
+        None: [lambda ticket: f"\n{ticket}\n"],
+    },
+}
+
+# What the prompt asks for and the check does not enforce. These drafts do something else, and are
+# accepted. Where a demand is in both tables, only part of it is enforced.
+NOT_ENFORCED = {
+    "these six sections": [lambda ticket: f"{ticket}\n\n**7. Notes**\n\nNone."],
+    "with its number and asterisks": [
+        _with("**", ""),
+        _with("**6. Escalation", "## **6. Escalation"),
+        # After titles 2, 3 and 5, the check does not allow such a remark.
+        _with("Summary**", "Summary** (new)"),
+        _with("Steps**", "Steps** (new)"),
+        _with("Recommendation**", "Recommendation** (new)"),
+    ],
+    "2-3 sentences: what happened, severity": [
+        _with("Connection telemetry", "Look at this. And this. And this. Connection telemetry")
+    ],
+    "numbered, actionable": [_with("2. Review", "- Review")],
+    # where and eval need an expression, so Splunk runs neither of the first two. Nor does the check
+    # know which indexes there are.
+    "exact, executable": [
+        _with("| stats count", "| where\n| stats count"),
+        _with("| stats count", "| eval\n| stats count"),
+        _with("index=network", "index=no_such_index"),
+    ],
+    "two or three are enough": [_with_number_of_queries(1), _with_number_of_queries(4)],
+    "P1/P2/P3 with rationale": [_with("P2 -", "High -")],
+    "Start each query with index=": [_with("index=", "search index=")],
+    "Start each further line of a query with |": [_with("\n| ", " |\n")],
+    # After the first |, they choose among events that the source address has limited already.
+    "Do not use OR, NOT": [
+        _with("| stats count", '| search app="a" OR app="b"\n| stats count'),
+        _with("| stats count", '| search NOT app="a"\n| stats count'),
+    ],
+    "End your response immediately after the Escalation Recommendation": [
+        lambda ticket: f"{ticket}\n\nLet me know if you need more."
+    ],
+    # In plain words, the check cannot tell a query or a command from advice.
+    "nor a query": [
+        _with("P2 -", "Search user admin first.\nP2 -"),
+        _with("P2 -", "Look for bytes > 5000 first.\nP2 -"),
+    ],
+    "Do NOT output Python code, scripts, or conversational filler": [
+        _with("P2 -", "Then run os.remove(path).\nP2 -"),
+        _with("P2 -", "I hope this helps.\nP2 -"),
+    ],
+    # The check looks for the number with all its digits, and for the name in the singular.
+    "NEVER print raw mathematical shap_value floats, nor the name shap_value or SHAP value": [
+        _with("P2 -", "It added 0.1235.\nP2 -"),
+        _with("P2 -", "Its SHAP values are high.\nP2 -"),
+    ],
+    # Nothing compares what a draft says with what happened. The app has blocked nothing, and only
+    # sections 2 and 3 are sure to tell the two models apart.
+    "Do NOT invent evidence": [_with("P2 -", "The source has already been blocked.\nP2 -")],
+    "Only Random Forest assigns an attack family": [
+        _with("P2 -", "Isolation Forest calls it a dos attack.\nP2 -")
+    ],
+}
+
+
+@pytest.mark.parametrize("demand", ENFORCED)
+def test_the_check_enforces_what_the_prompt_demands(demand):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+
+    assert demand in " ".join(SYSTEM_PROMPT.split())
+    for reason, changes in ENFORCED[demand].items():
+        for number, change in enumerate(changes):
+            draft = change(template)
+            assert draft != template and _refusal(draft) == reason, f"{reason}: draft {number}"
+
+
+@pytest.mark.parametrize("wish", NOT_ENFORCED)
+def test_the_check_does_not_enforce_all_that_the_prompt_asks_for(wish):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+
+    assert wish in " ".join(SYSTEM_PROMPT.split())
+    for number, change in enumerate(NOT_ENFORCED[wish]):
+        draft = change(template)
+        assert draft != template and _refusal(draft) is None, f"draft {number}"
+
+
+def test_the_prompt_names_only_commands_that_the_check_accepts():
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    commands = SYSTEM_PROMPT.split("use only these commands: ")[1].split(".\n")[0].split(", ")
+
+    def refusal(command):
+        return _ticket_rejection_reason(
+            template.replace("| stats count", f"| {command} count"),
+            SAMPLE_BUNDLE,
+            source_ip="192.168.1.47",
+            deterministic_ticket=template,
+        )
+
+    assert "stats" in commands
+    assert [command for command in commands if refusal(command)] == []
