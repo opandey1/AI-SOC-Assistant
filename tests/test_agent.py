@@ -1067,10 +1067,10 @@ def test_rejection_reasons_are_specific(mutate, expected_reason):
     )
 
 
-def _refusal(ticket):
-    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+def _refusal(ticket, bundle=SAMPLE_BUNDLE):
+    template = render_template_ticket(bundle, timestamp=WHEN)
     return _ticket_rejection_reason(
-        ticket, SAMPLE_BUNDLE, source_ip="192.168.1.47", deterministic_ticket=template
+        ticket, bundle, source_ip="192.168.1.47", deterministic_ticket=template
     )
 
 
@@ -1243,6 +1243,17 @@ def test_one_search_may_go_over_several_lines(queries):
     assert _refusal(_with_queries(queries)) is None
 
 
+def _with_text(text, bundle=SAMPLE_BUNDLE):
+    """A good draft with this text in section 1, 4 or 6: the ones that the AI writes itself."""
+
+    template = render_template_ticket(bundle, timestamp=WHEN)
+    return [
+        template.replace("**2. Attack", f"{text}\n\n**2. Attack"),
+        template.replace("**5. Investigation", f"{text}\n\n**5. Investigation"),
+        f"{template}\n\n{text}",
+    ]
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -1262,31 +1273,72 @@ def test_one_search_may_go_over_several_lines(queries):
         'Run search src_ip IN ("192.0.2.12") first.',
         "Run search src=2001:db8::4f first.",
         "- Run this:\n    - search user=admin",
+        # A filter with a number.
+        "search status=404",
+        "Search: index=123 status=500",
+        "Run status!=200 first.",
+        "Run `status`=404 first.",
+        "Run **status**=404 first.",
+        "Run bytes>5000 first.",
+        "Run user>admin first.",
+        "Search for events with bytes > 5000.",
+        # Two more forms of a filter.
+        "Run `sourcetype::access_combined` first.",
+        "Run sourcetype::access_combined first.",
+        "Run source::10 first.",
+        "Run source-::10 first.",
+        'Run "source"::10 first.',
+        "Run sourcetype :: access_combined first.",
+        "Run TERM(192.0.2.12) first.",
+        "Run CASE(Admin) first.",
+        # The page shows status=404 and sourcetype::access_combined.
+        "Run status&#61;404 first.",
+        "Run sourcetype\\:\\:access_combined first.",
+        # The alert has a serror_rate, but here it is part of a filter, or of another name.
+        "Run dest.serror_rate=1.0 first.",
+        "Run serror_rate=1* first.",
+        "Run serror_rate=1.0 status=404 first.",
+        "Search for serror_rate = 1.0.",
+        "Look for confidence > 90% in a search.",
     ],
 )
-@pytest.mark.parametrize("next_title", ["**2. Attack", "**5. Investigation"])
-def test_code_and_searches_outside_the_query_section_are_refused(next_title, text):
-    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
-
-    assert _refusal(template.replace(next_title, f"{text}\n\n{next_title}")) == "unsafe_spl"
-    assert _refusal(f"{template}\n\n{text}") == "unsafe_spl"
+def test_code_and_searches_outside_the_query_section_are_refused(text):
+    assert [_refusal(draft) for draft in _with_text(text)] == ["unsafe_spl"] * 3
 
 
 @pytest.mark.parametrize(
     "text",
     [
         "Isolate `192.168.1.47` or `2001:db8::4f` if the severity is >= P2.",
+        "Block 2001:db8::4f: it is in 2001:db8::/32, unlike ::1 or [fe80::1%eth0]:443.",
+        "If it is >= P2, search the logs for 192.168.1.47 -> 10.0.0.5 and for 2001:db8::4f.",
         "Its confidence = 98.2%, serror_rate=1.0. SYN => reset.",
+        "**Confidence level** = 98.2%, **risk = 62%** (threshold = 55%), score = -0.11.",
+        "`rf_confidence` = 0.982, fused_confidence = 0.97, isolation_forest_score = -0.11.",
+        "isolation_risk = 0.62, isolation_threshold = 0.55.",
+        "Raise it to P1 if serror_rate>0.9, the confidence is `98.2%` or bytes > 5000.",
         "1. Block it:\n    - at the firewall\n    2. on the host",
         # Only plain words, which the check cannot tell from advice.
         "Search user admin first.",
     ],
 )
 def test_ordinary_text_outside_the_query_section_is_accepted(text):
-    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    assert [_refusal(draft) for draft in _with_text(text)] == [None] * 3
 
-    assert _refusal(template.replace("**5. Investigation", f"{text}\n\n**5. Investigation")) is None
-    assert _refusal(f"{template}\n\n{text}") is None
+
+@pytest.mark.parametrize(
+    "feature,text,reason",
+    [
+        ("src_bytes", "It had src_bytes=0.", None),
+        ("flag_S0", "It had src_bytes=0.", "unsafe_spl"),
+        # Every event in Splunk has a host, so this is a filter even for an alert that has one too.
+        ("host", "It had host=0.", "unsafe_spl"),
+    ],
+)
+def test_only_a_feature_of_the_alert_may_have_a_number(feature, text, reason):
+    bundle = {**SAMPLE_BUNDLE, "top_shap_drivers": [{"feature": feature, "true_value": 0}]}
+
+    assert [_refusal(draft, bundle) for draft in _with_text(text, bundle)] == [reason] * 3
 
 
 @pytest.mark.parametrize("src_ip", [None, "", "unknown"])

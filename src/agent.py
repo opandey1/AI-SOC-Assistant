@@ -113,13 +113,38 @@ _SPL_BASE_RE = re.compile(
 # next pipe is only text, and no new command starts there.
 _SPL_STEP_RE = re.compile(r"""(?:[^"'\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*""", re.DOTALL)
 # How code or a search shows in the sections that should have neither: a backtick, a ~~~ fence, an
-# indented line that is no list item, a pipe, and a filter such as user="admin" or user IN (...).
+# indented line that is no list item, a pipe, and a field with a value, such as status=404,
+# sourcetype::syslog, bytes>5000, user IN (...) or TERM(...). Also a sign that is written as &#61;
+# or after a backslash, because the page shows the sign itself.
 _SEARCH_MARK_RE = re.compile(
-    r"`|~~~|\||(?<![<>])=(?!>)|\bIN\s*\(|^(?: {4}| {0,3}\t)[ \t]*(?!(?:[-*+]|\d+[.)])[ \t])\S",
+    r"`|~~~|\||(?<![<>])=(?!>)|::|\w[<>]=?-?[\"\w]|\b(?:IN|TERM|CASE)\s*\(|&#?\w+;|\\[^\w\s]"
+    r"|^(?: {4}| {0,3}\t)[ \t]*(?!(?:[-*+]|\d+[.)])[ \t])\S",
     re.MULTILINE,
 )
-# One word in backticks, such as an address, is neither, nor is a value such as confidence = 97%.
-_NO_SEARCH_RE = re.compile(r"`[\w.:/-]+`|=[ \t]*\d+(?:\.\d+)?%?(?![.:/*%-]*[\w*])")
+# Two places where every comparison is a filter: a line that says "search", and one of the fields
+# that every event in Splunk has.
+_FILTER_RE = re.compile(
+    r"^(?=.*\bsearch).*(?:(?<![<>])=(?!>)|(?<![-=<>])[<>]=?\s*-?[\"\d])"
+    r"|\b(?:index|host|source|sourcetype)\s*=(?!>)",
+    re.IGNORECASE | re.MULTILINE,
+)
+# A whole word with a double colon in it. In "status"::404, the part after the quote is not one. The
+# first condition also keeps this fast, because the search starts only once in each word.
+_DOUBLE_COLON_RE = re.compile(r"""(?<![\w.:-])(?<!\w["')\]])(?=[.:-]*\w)[\w.:-]*::[\w.:-]*""")
+# What an alert has a number for, besides its features: the names that the AI gets, and those that
+# the template uses.
+_SCORE_NAMES = (
+    "confidence",
+    "confidence level",
+    "fused_confidence",
+    "isolation_forest_score",
+    "isolation_risk",
+    "isolation_threshold",
+    "rf_confidence",
+    "risk",
+    "score",
+    "threshold",
+)
 
 
 # The prompt tells the AI what its draft is checked for (``_ticket_rejection_reason``). The titles
@@ -854,11 +879,9 @@ def _valid_spl_query(query: str, source_ip: str) -> bool:
 
 
 def _valid_spl_blocks(ticket: str, section_positions: list[int], source_ip: str) -> bool:
-    """Whether the searches in the ticket are safe, and each has a block of its own in section 5.
+    """Whether section 5 has only blocks, each with one safe search.
 
-    An analyst may copy anything that looks like a search. So other text in section 5 is refused
-    too, and so are code and filters in the other sections, because nothing would check them.
-    A search in plain words, such as "search user admin", is not recognised there.
+    An analyst may copy anything that looks like a search, so other text there is refused too.
     """
 
     start, end = section_positions[4:6]
@@ -867,9 +890,43 @@ def _valid_spl_blocks(ticket: str, section_positions: list[int], source_ip: str)
     # Besides its blocks, the section may have only the marks around this title and the next one.
     if not queries or not re.fullmatch(r"[\s#*]*", _SPL_FENCE_RE.sub("", section)):
         return False
-    if _SEARCH_MARK_RE.search(_NO_SEARCH_RE.sub(".", ticket[:start] + ticket[end:])):
-        return False
     return all(_valid_spl_query(query, source_ip) for query in queries)
+
+
+def _hide_ipv6(match: re.Match[str]) -> str:
+    """A dot for an IPv6 address. Any other word stays: sourcetype::syslog is a filter."""
+
+    word = match[0].rstrip(".")
+    if word.endswith(":") and not word.endswith("::"):
+        word = word[:-1]
+    try:
+        ipaddress.IPv6Address(word)
+    except ValueError:
+        return match[0]
+    return "."
+
+
+def _shows_a_search(text: str, shap_bundle: dict[str, Any]) -> bool:
+    """Whether the text of the other sections has code or a filter, which nothing would check.
+
+    These are neither: one word in backticks, an IPv6 address, and a number for one of the alert's
+    own scores or features, such as confidence = 97%. The number is not compared with the alert's.
+    In a line that says "search", it is a filter as well.
+    Not recognised are a search in plain words, such as "search user admin", and "bytes > 5000",
+    with spaces, in a line that does not say "search".
+    """
+
+    text = re.sub(r"`([\w.:/%-]+)`", r"\1", text.replace("**", ""))
+    text = _DOUBLE_COLON_RE.sub(_hide_ipv6, text)
+    if _FILTER_RE.search(text):
+        return True
+    names = (*_SCORE_NAMES, *(driver["feature"] for driver in _safe_drivers(shap_bundle)))
+    own_value = (
+        rf"(?<![\w.:-])(?:{'|'.join(map(re.escape, names))})\s*(?:=|[<>]=?)\s*"
+        r"-?\d+(?:\.\d+)?%?(?![.:/*%-]*[\w*])"
+    )
+    text = re.sub(own_value, ".", text, flags=re.IGNORECASE)
+    return _SEARCH_MARK_RE.search(text) is not None
 
 
 def _ticket_rejection_reason(
@@ -903,6 +960,9 @@ def _ticket_rejection_reason(
     if any(stripped.count(section) != 1 for section in REQUIRED_SECTIONS):
         return "duplicate_section"
     if not _valid_spl_blocks(stripped, section_positions, source_ip):
+        return "unsafe_spl"
+    other_sections = stripped[: section_positions[4]] + stripped[section_positions[5] :]
+    if _shows_a_search(other_sections, shap_bundle):
         return "unsafe_spl"
 
     deterministic_positions = [deterministic_ticket.find(section) for section in REQUIRED_SECTIONS]
