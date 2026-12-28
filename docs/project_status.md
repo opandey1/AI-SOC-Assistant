@@ -234,8 +234,8 @@ the others are proposals.
    then mirrors the app's colours (C7), uses the new components on the screens (item 29)
    and redraws items 2-5 and 7-26 where the app differs. `FIGMA_DESIGN_BACKLOG.md` lists
    the node IDs.
-2. **Next:** limits on how long an AI request and a whole ticket may take (F10). The
-   strategy is reviewed before any code.
+2. **Next:** limits on how long an AI answer and a whole ticket may take (F10). The
+   [proposed design](ai_time_limits_design.md) is reviewed before any code.
 3. **Proposed after that:** a record of how each ticket was generated (J4) and an event log (F2).
    Their [design](ticket_records_design.md), including what is kept and for how long (F4),
    was decided on 26 December; building it is not yet agreed. Then a SHAP faithfulness and
