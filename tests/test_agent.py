@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -1164,6 +1165,320 @@ def test_rejection_reasons_are_specific(mutate, expected_reason):
             deterministic_ticket=template,
         )
         == expected_reason
+    )
+
+
+def _refusal(ticket, bundle=SAMPLE_BUNDLE):
+    template = render_template_ticket(bundle, timestamp=WHEN)
+    return _ticket_rejection_reason(
+        ticket, bundle, source_ip="192.168.1.47", deterministic_ticket=template
+    )
+
+
+SOURCE = 'src_ip="192.168.1.47"'
+QUERY = f"index=network {SOURCE}"
+
+
+def _with_queries(queries):
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    start = template.index("```spl")
+    end = template.index("**6. Escalation")
+    return f"{template[:start]}{queries}\n\n{template[end:]}"
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        # Another field.
+        'dest.src_ip="192.168.1.47"',
+        'dest-src_ip="192.168.1.47"',
+        'SRC_IP="192.168.1.47"',
+        # A second filter that contradicts the first.
+        'src_ip="203.0.113.9" dest.src_ip="192.168.1.47"',
+        f'src_ip="203.0.113.9" {SOURCE}',
+        f'{SOURCE} src_ip!="192.168.1.47"',
+        f'{SOURCE} SRC_IP="203.0.113.9"',
+        f'{SOURCE} src_ip IN ("203.0.113.9")',
+        # Part of another term.
+        f'user="a {SOURCE} b"',
+        f"user= {SOURCE}",
+        f"TERM( {SOURCE} )",
+        f"\u00a0{SOURCE}",
+        # A second index.
+        f"{SOURCE} index=*",
+        f"{SOURCE} index IN (network, secrets)",
+        # Further terms that let in other events.
+        f"{SOURCE} OR user=admin",
+        f"{SOURCE} NOT user=admin",
+        # A pipe that is only text, so that the search goes on where a new command seems to start.
+        f'{SOURCE} user="a | where b" OR index=secrets',
+        f'{SOURCE} user="a\\" | where b" OR index=secrets',
+        f"{SOURCE} user='a | where b' OR index=secrets",
+        f"{SOURCE} user=a \\| where b OR index=secrets",
+        # Quotes that Splunk may read in another way.
+        f"{SOURCE} user='admin'",
+        f'{SOURCE} user="DOMAIN\\"',
+        f'{SOURCE} "DOMAIN\\"',
+    ],
+)
+def test_every_search_needs_one_index_and_one_plain_filter_on_the_source(terms):
+    query = f"```spl\nindex=network {terms}\n| stats count\n```"
+
+    assert _refusal(_with_queries(query)) == "unsafe_spl"
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "",
+        "sourcetype=ids index=network ",
+        "INDEX=network ",
+        "index=* ",
+        'index="net*" ',
+        "index=network,secrets ",
+        "index=network\u00a0x ",
+    ],
+)
+def test_every_search_starts_with_the_name_of_an_index(start):
+    query = f"```spl\n{start}{SOURCE}\n| stats count\n```"
+
+    assert _refusal(_with_queries(query)) == "unsafe_spl"
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        SOURCE,
+        'src_ip = "192.168.1.47"',
+        f"sourcetype=firewall AND {SOURCE} earliest=-24h",
+        f'{SOURCE} dest_port IN (22, "3389") action!=allowed "SYN flood" bytes>5000',
+        f"""{SOURCE} user="index, src_ip, (it's"  """,  # in quotes, these are only text
+    ],
+)
+def test_a_search_may_have_terms_that_narrow_it(terms):
+    assert _refusal(_with_queries(f"```spl\nindex=network {terms}\n| stats count\n```")) is None
+
+
+@pytest.mark.parametrize("source_ip", ["192.168.1.47", "2001:db8::4f"])
+def test_the_source_filter_takes_the_whole_address(source_ip):
+    template = render_template_ticket(SAMPLE_BUNDLE, src_ip=source_ip, timestamp=WHEN)
+
+    def refusal(value):
+        return _ticket_rejection_reason(
+            template.replace(f'src_ip="{source_ip}"', f'src_ip="{value}"'),
+            SAMPLE_BUNDLE,
+            source_ip=source_ip,
+            deterministic_ticket=template,
+        )
+
+    assert refusal(source_ip) is None
+    assert refusal(source_ip.upper()) is None
+    other = source_ip.replace(".", "0").replace("::", ":0:")
+    for value in (source_ip[:-1], f"{source_ip}0", f" {source_ip}", f"{source_ip}*", other, ""):
+        assert refusal(value) == "unsafe_spl"
+
+
+@pytest.mark.parametrize(
+    "step,reason",
+    [
+        ('search app="a|stats b"', "unsafe_spl"),
+        ("where 'a|stats b'=1", "unsafe_spl"),
+        ('eval a="b\\"|stats c"', "unsafe_spl"),
+        ("where a=1 \\| stats count", "unsafe_spl"),
+        ('eval a="it\'s \\"b\\"" | where \'c\'=1', None),
+    ],
+)
+def test_every_pipe_must_start_a_command(step, reason):
+    assert _refusal(_with_queries(f"```spl\n{QUERY}\n| {step}\n```")) == reason
+
+
+@pytest.mark.parametrize(
+    "second_search",
+    [
+        "index=secrets | stats count by user",
+        'index=network src_ip="203.0.113.9" | stats count',
+        "index=network | stats count",
+        'index=network NOT src_ip="192.168.1.47" | stats count',
+        "search user=admin | table user",
+        "user=admin",
+    ],
+)
+@pytest.mark.parametrize(
+    "place",
+    [
+        "```spl\n{proper}\n| stats count\n{second}\n```",
+        "```spl\n{proper}\n{second}\n```",
+        "```spl\n{proper}\n| stats count\n\n  {second}\n```",
+        "```spl\n{proper}\n| stats count\u2028{second}\n```",
+        "```spl\n{proper}\n| stats count\n```\n{second}",
+        "{second}\n```spl\n{proper}\n| stats count\n```",
+        "```spl\n{proper}\n| stats count\n```\n```spl\n{second}\n```",
+        "```spl\n{proper}\n| stats count\n```\n```\n{second}\n```",
+    ],
+)
+def test_a_second_search_cannot_hide_beside_a_proper_one(place, second_search):
+    """The check read a block as one search, and did not read what stood between the blocks."""
+
+    queries = place.format(proper=QUERY, second=second_search)
+
+    assert _refusal(_with_queries(f"```spl\n{QUERY}\n| stats count\n```")) is None
+    assert _refusal(_with_queries(queries)) == "unsafe_spl"
+
+
+@pytest.mark.parametrize(
+    "queries",
+    [
+        f"```spl\n{QUERY} | stats count by dest_ip\n```",
+        f"```spl\n{QUERY}\n    | stats count by dest_ip\n\n    | sort -count\n    | head 5\n```",
+        f"```spl\n{QUERY} |\nstats count by dest_ip |\nsort -count\n```",
+        f"```spl\n{QUERY}\n```\n" * 3,
+    ],
+)
+def test_one_search_may_go_over_several_lines(queries):
+    assert _refusal(_with_queries(queries)) is None
+
+
+def _with_text(text, bundle=SAMPLE_BUNDLE):
+    """A good draft with this text in section 1, 4 or 6: the ones that the AI writes itself."""
+
+    template = render_template_ticket(bundle, timestamp=WHEN)
+    return [
+        template.replace("**2. Attack", f"{text}\n\n**2. Attack"),
+        template.replace("**5. Investigation", f"{text}\n\n**5. Investigation"),
+        f"{template}\n\n{text}",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"```spl\n{QUERY}\n| stats count\n```",
+        "Run index=secrets user=admin first.",
+        "Run `sourcetype = auth user=admin` first.",
+        "Run `search user=admin | table user` first.",
+        "Run search admin | table user first.",
+        "```sh\nnetstat -an\n```",
+        "~~~\nnetstat -an\n~~~",
+        "Run `netstat -an` first.",
+        "Run this first:\n\n    netstat -an",
+        "Run this first:\n\n  \tnetstat -an",
+        'Run search src_ip="192.0.2.12" first.',
+        "Run search src_ip = 192.0.2.12 first.",
+        "Run search src_ip!=192.0.2.12 first.",
+        'Run search src_ip IN ("192.0.2.12") first.',
+        "Run search src=2001:db8::4f first.",
+        "- Run this:\n    - search user=admin",
+        # A filter with a number.
+        "search status=404",
+        "Search: index=123 status=500",
+        "Run status!=200 first.",
+        "Run `status`=404 first.",
+        "Run **status**=404 first.",
+        "Run bytes>5000 first.",
+        "Run user>admin first.",
+        "Search for events with bytes > 5000.",
+        # Two more forms of a filter.
+        "Run `sourcetype::access_combined` first.",
+        "Run sourcetype::access_combined first.",
+        "Run source::10 first.",
+        "Run source-::10 first.",
+        'Run "source"::10 first.',
+        "Run sourcetype :: access_combined first.",
+        "Run TERM(192.0.2.12) first.",
+        "Run CASE(Admin) first.",
+        # The page shows status=404 and sourcetype::access_combined.
+        "Run status&#61;404 first.",
+        "Run sourcetype\\:\\:access_combined first.",
+        # The alert has a serror_rate, but here it is part of a filter, or of another name.
+        "Run dest.serror_rate=1.0 first.",
+        "Run serror_rate=1* first.",
+        "Run serror_rate=1.0 status=404 first.",
+        "Search for serror_rate = 1.0.",
+        "Look for confidence > 90% in a search.",
+    ],
+)
+def test_code_and_searches_outside_the_query_section_are_refused(text):
+    assert [_refusal(draft) for draft in _with_text(text)] == ["unsafe_spl"] * 3
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Isolate `192.168.1.47` or `2001:db8::4f` if the severity is >= P2.",
+        "Block 2001:db8::4f: it is in 2001:db8::/32, unlike ::1 or [fe80::1%eth0]:443.",
+        "If it is >= P2, search the logs for 192.168.1.47 -> 10.0.0.5 and for 2001:db8::4f.",
+        "Its confidence = 98.2%, serror_rate=1.0. SYN => reset.",
+        "**Confidence level** = 98.2%, **risk = 62%** (threshold = 55%), score = -0.11.",
+        "`rf_confidence` = 0.982, fused_confidence = 0.97, isolation_forest_score = -0.11.",
+        "isolation_risk = 0.62, isolation_threshold = 0.55.",
+        "Raise it to P1 if serror_rate>0.9, the confidence is `98.2%` or bytes > 5000.",
+        "1. Block it:\n    - at the firewall\n    2. on the host",
+        # Only plain words, which the check cannot tell from advice.
+        "Search user admin first.",
+    ],
+)
+def test_ordinary_text_outside_the_query_section_is_accepted(text):
+    assert [_refusal(draft) for draft in _with_text(text)] == [None] * 3
+
+
+@pytest.mark.parametrize(
+    "feature,text,reason",
+    [
+        ("src_bytes", "It had src_bytes=0.", None),
+        ("flag_S0", "It had src_bytes=0.", "unsafe_spl"),
+        # Every event in Splunk has a host, so this is a filter even for an alert that has one too.
+        ("host", "It had host=0.", "unsafe_spl"),
+    ],
+)
+def test_only_a_feature_of_the_alert_may_have_a_number(feature, text, reason):
+    bundle = {**SAMPLE_BUNDLE, "top_shap_drivers": [{"feature": feature, "true_value": 0}]}
+
+    assert [_refusal(draft, bundle) for draft in _with_text(text, bundle)] == [reason] * 3
+
+
+@pytest.mark.parametrize("unit", ["-", "a", "a-", "1.", "2001:", "count=", "search "])
+def test_the_longest_draft_is_checked_in_a_moment(unit):
+    # That takes milliseconds. A pattern that starts again at each character needs many seconds.
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    draft = f"{template}\n\n{unit * 50_000}"[:49_999] + "."
+
+    start = time.perf_counter()
+    assert _refusal(draft) != "oversized"
+    assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize("src_ip", [None, "", "unknown"])
+def test_without_a_source_address_the_ai_is_not_asked(caplog, src_ip):
+    """It would search for the word "unknown", or for an address that it made up."""
+
+    class NeverAsked:
+        def invoke(self, payload):
+            raise AssertionError("the AI was asked")
+
+    bundle = {key: value for key, value in SAMPLE_BUNDLE.items() if key != "source_ip"}
+
+    ticket = generate_incident_ticket(
+        bundle, src_ip=src_ip, provider="ollama", agent_executor=NeverAsked(), timestamp=WHEN
+    )
+
+    assert ticket == render_template_ticket(bundle, timestamp=WHEN)
+    assert "1. Establish the source address first" in ticket
+    assert not any(word in ticket for word in ("unknown", "src_ip", "```", "index="))
+    assert "provider=ollama reason=no_source_address" in caplog.text
+
+
+@pytest.mark.parametrize("address", ["203.0.113.9", "192.168.1.47"])
+def test_an_address_that_the_alert_does_not_have_is_refused(address):
+    bundle = {key: value for key, value in SAMPLE_BUNDLE.items() if key != "source_ip"}
+
+    assert (
+        _ticket_rejection_reason(
+            render_template_ticket(bundle, src_ip=address, timestamp=WHEN),
+            bundle,
+            source_ip="unknown",
+            deterministic_ticket=render_template_ticket(bundle, timestamp=WHEN),
+        )
+        == "unsafe_spl"
     )
 
 
