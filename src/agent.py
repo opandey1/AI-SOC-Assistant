@@ -149,11 +149,11 @@ _SCORE_NAMES = (
 
 # The prompt tells the AI what its draft is checked for (``_ticket_rejection_reason``). The titles
 # and the commands come from the lists above, which that check uses, so the two cannot differ.
-# Not all of it is enforced: the style is not, nor that a draft is true. The tables ENFORCED and
-# NOT_ENFORCED in tests/test_agent.py show with examples what is which.
+# Not all of it is enforced: the style is not, nor that a query runs, nor that a draft is true. The
+# tables ENFORCED and NOT_ENFORCED in tests/test_agent.py show with examples what is which.
 # The prompt does not name every sign that the check refuses: for example a backslash, a single quote
-# or most brackets before a query's first |, or a command in backticks outside section 5. The drafts
-# of two local models had none of these.
+# or most brackets before a query's first |, and outside section 5 a command in backticks or a value
+# such as port=80. Of 244 drafts of two local models, one had such a sign.
 # Try every new wording with a small model: even a sentence that looks harmless can make it leave
 # out a line or a whole section.
 _TITLE_LINES = tuple(f"**{title}**" for title in REQUIRED_SECTIONS)  # bold, as in the template

@@ -1491,7 +1491,8 @@ ENFORCED = {
         ],
         None: [_with("```spl", "```SPL")],
     },
-    "exact, executable Splunk SPL queries": {
+    # Only that section 5 has a query. That Splunk can run it is a wish, in the other table.
+    "Splunk SPL queries that follow the query rules below": {
         "unsafe_spl": [_with_number_of_queries(0)],
         None: [_with_number_of_queries(1)],
     },
@@ -1505,6 +1506,7 @@ ENFORCED = {
     "nor a query, a code block or a | outside section 5": {
         "unsafe_spl": [
             _with("P2 -", "Search index=network.\nP2 -"),
+            _with("P2 -", "Search status=404.\nP2 -"),
             _with("P2 -", 'Search src_ip="203.0.113.9".\nP2 -'),
             _with("P2 -", "```\nnetstat -an\n```\nP2 -"),
             _with("P2 -", "Run this:\n\n    netstat -an\n\nP2 -"),
@@ -1512,7 +1514,7 @@ ENFORCED = {
             _with("P2 -", "P2 | P3 -"),
         ],
         None: [
-            _with("P2 -", "Search the index network for 203.0.113.9.\nP2 -"),
+            _with("P2 -", "Look for 203.0.113.9 in the firewall logs.\nP2 -"),
             _with("P2 -", "Run netstat -an.\nP2 -"),
             _with("P2 -", "Isolate `192.168.1.47` (confidence = 97%).\nP2 -"),
             _with("P2 -", "P2 / P3 -"),
@@ -1580,7 +1582,7 @@ ENFORCED = {
             _with("P2 -", "Its SHAP value is high.\nP2 -"),
         ],
         "raw_shap_value_leak": [_with("P2 -", "It added 0.123456789.\nP2 -")],
-        None: [_with("P2 -", "SHAP values rank it first. It added 0.12.\nP2 -")],
+        None: [_with("P2 -", "SHAP ranks it first.\nP2 -")],
     },
     "output only the incident ticket": {
         "preamble_before_first_section": [lambda ticket: f"Here is the ticket.\n{ticket}"],
@@ -1591,6 +1593,7 @@ ENFORCED = {
 # What the prompt asks for and the check does not enforce. These drafts do something else, and are
 # accepted. Where a demand is in both tables, only part of it is enforced.
 NOT_ENFORCED = {
+    "these six sections": [lambda ticket: f"{ticket}\n\n**7. Notes**\n\nNone."],
     "with its number and asterisks": [
         _with("**", ""),
         _with("**6. Escalation", "## **6. Escalation"),
@@ -1603,6 +1606,13 @@ NOT_ENFORCED = {
         _with("Connection telemetry", "Look at this. And this. And this. Connection telemetry")
     ],
     "numbered, actionable": [_with("2. Review", "- Review")],
+    # where and eval need an expression, so Splunk runs neither of the first two. Nor does the check
+    # know which indexes there are.
+    "exact, executable": [
+        _with("| stats count", "| where\n| stats count"),
+        _with("| stats count", "| eval\n| stats count"),
+        _with("index=network", "index=no_such_index"),
+    ],
     "two or three are enough": [_with_number_of_queries(1), _with_number_of_queries(4)],
     "P1/P2/P3 with rationale": [_with("P2 -", "High -")],
     "Start each query with index=": [_with("index=", "search index=")],
@@ -1615,8 +1625,26 @@ NOT_ENFORCED = {
     "End your response immediately after the Escalation Recommendation": [
         lambda ticket: f"{ticket}\n\nLet me know if you need more."
     ],
-    # Nothing compares what a draft says with what happened. The app has blocked nothing.
+    # In plain words, the check cannot tell a query or a command from advice.
+    "nor a query": [
+        _with("P2 -", "Search user admin first.\nP2 -"),
+        _with("P2 -", "Look for bytes > 5000 first.\nP2 -"),
+    ],
+    "Do NOT output Python code, scripts, or conversational filler": [
+        _with("P2 -", "Then run os.remove(path).\nP2 -"),
+        _with("P2 -", "I hope this helps.\nP2 -"),
+    ],
+    # The check looks for the number with all its digits, and for the name in the singular.
+    "NEVER print raw mathematical shap_value floats, nor the name shap_value or SHAP value": [
+        _with("P2 -", "It added 0.1235.\nP2 -"),
+        _with("P2 -", "Its SHAP values are high.\nP2 -"),
+    ],
+    # Nothing compares what a draft says with what happened. The app has blocked nothing, and only
+    # sections 2 and 3 are sure to tell the two models apart.
     "Do NOT invent evidence": [_with("P2 -", "The source has already been blocked.\nP2 -")],
+    "Only Random Forest assigns an attack family": [
+        _with("P2 -", "Isolation Forest calls it a dos attack.\nP2 -")
+    ],
 }
 
 
