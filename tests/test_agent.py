@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -1318,6 +1319,17 @@ def test_only_a_feature_of_the_alert_may_have_a_number(feature, text, reason):
     bundle = {**SAMPLE_BUNDLE, "top_shap_drivers": [{"feature": feature, "true_value": 0}]}
 
     assert [_refusal(draft, bundle) for draft in _with_text(text, bundle)] == [reason] * 3
+
+
+@pytest.mark.parametrize("unit", ["-", "a", "a-", "1.", "2001:", "count=", "search "])
+def test_the_longest_draft_is_checked_in_a_moment(unit):
+    # That takes milliseconds. A pattern that starts again at each character needs many seconds.
+    template = render_template_ticket(SAMPLE_BUNDLE, timestamp=WHEN)
+    draft = f"{template}\n\n{unit * 50_000}"[:49_999] + "."
+
+    start = time.perf_counter()
+    assert _refusal(draft) != "oversized"
+    assert time.perf_counter() - start < 2
 
 
 @pytest.mark.parametrize("src_ip", [None, "", "unknown"])
