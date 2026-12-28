@@ -1,7 +1,7 @@
 # Design: Time Limits for AI Tickets
 
-**Status:** Proposed, revised after its third review. Nothing is built.
-**Date:** 27 December 2026
+**Status:** Proposed, revised after its fourth review. Nothing is built.
+**Date:** 28 December 2026
 **Deciders:** repository owner; reviewed under `AGENT-PROTOCOL.md`
 **Covers:** limits on AI requests and on a whole ticket (F10), from
 [project status](project_status.md#next-work)
@@ -62,9 +62,9 @@ It cannot call back what has already left:
 
 ## What the App Does Today
 
-All measurements in this document are from 27 December 2026, on Windows 11 with Python 3.12
-and the pinned packages. Apart from the Ollama timings, the tests used stand-in servers on
-the same computer. No provider or lookup service was contacted.
+All measurements in this document are from 27 and 28 December 2026, on Windows 11 with
+Python 3.12 and the pinned packages. Apart from the Ollama timings, the tests used stand-in
+servers on the same computer. No provider or lookup service was contacted.
 
 - **There is no limit.** LangChain passes "no limit" to all three clients, which also
   switches off the 600 seconds that OpenAI's and Anthropic's have by default. With a
@@ -146,7 +146,10 @@ These limits lie inside each other, and the one that ends first always counts. I
 ticket has 3 seconds left, a lookup gets 3 seconds too.
 
 The time starts when the app hands the run to the background thread, so waiting for that
-thread counts. Loading LangChain comes before it and does not count, because it cannot be
+thread counts. The run itself starts with its first step in the thread. If the time is up
+before that, the run [never starts](#if-something-blocks-the-thread).
+
+Loading LangChain comes before all this and does not count, because it cannot be
 interrupted: 1 to 4 seconds, once per start of the app, and more than 20 while another
 program used the whole processor. Each limit is a fixed point on Python's steady clock
 (`time.monotonic`), which a change of the system time does not move.
@@ -171,7 +174,8 @@ wait than that, the app uses the template when the time is up.
    and hands the run to a background thread. That thread starts with the first AI ticket
    and then stays. In it an event loop (Python's `asyncio`) runs the asynchronous version
    of the same LangChain calls. The two lookups become asynchronous too, because an
-   ordinary one cannot be stopped.
+   ordinary one cannot be stopped. **The run starts with its first step in the thread.** The
+   [ticket record](#effect-on-ticket-records-j4) builds on that.
 3. **Before anything leaves, the app asks whether there is time left:** before it searches
    for a server's address, before each attempt to connect, before the TLS handshake, and
    before it writes the headers and the body of a request. The body holds the evidence.
@@ -222,8 +226,14 @@ certificate of an AI server, because it may first fetch a missing one from the n
 limit does not rely on the event loop getting its turn:
 
 - The caller waits one more second for the run to end, and then returns the template. From
-  then on that run may not start anything, whenever the thread goes on.
-- A ticket that was still waiting for the thread never starts.
+  then on that run may not start anything, whenever the thread goes on. What it still
+  reports does not count either. It can end in that very moment, and the log would then say
+  "cancelled" and not that the time was up.
+- A run that still waits for the thread when its time is up never starts. Its first step
+  looks at the clock, and at whether the caller has given up. That step and the giving up
+  share a lock, so a run either starts or is given up before its start, never both. The
+  ticket is the template, and the log gives the reason `expired_before_start`. The AI was
+  not asked, so this is no error of its provider.
 - The next ticket gives the old run up to a second to end, which counts towards its own
   limit. If the old run has not ended by then, that ticket is the template too, and the log
   gives the reason `earlier_run_stuck`. Once the old run has ended, AI tickets work again.
@@ -244,9 +254,11 @@ three faults:
 
 So each ticket gets an HTTP client of its own for the AI, and so does each lookup. **The run
 closes them** and their connections at its end: after an answer, an error, a limit or
-Ctrl+C. A closed client refuses further requests. Within a ticket, the AI's requests can
-share a connection. The app touches neither LangChain's shared clients nor any environment
-variable.
+Ctrl+C. A closed client refuses further requests. A run that never starts closes its client
+too, as soon as the thread goes on. If the app does not hand a ticket over, because an
+earlier run is stuck, its client never had a connection, so nothing is left to close.
+Within a ticket, the AI's requests can share a connection. The app touches neither
+LangChain's shared clients nor any environment variable.
 
 - **OpenAI:** through a public LangChain option.
 - **Anthropic:** LangChain has no such option, so the app replaces its private attribute
@@ -367,10 +379,14 @@ hangs. One that has crashed is noticed as fast as today.
 With a silent Ollama server, a replay of 20 alerts would wait up to 100 minutes. So after
 the first time-out, the rest of that replay uses the template, and says so:
 
-> The AI did not answer in time. The rest of this replay uses the template.
+> No answer from the AI came in time. The rest of this replay uses the template.
 
 - **It counts** if a limit of this design ended the ticket, or if the client gave up on
-  reaching the server. After any other error the next alert asks the AI again, as today.
+  reaching the server. A ticket whose time was up before its run started counts too, because
+  it made the replay wait just as long. After any other error, and after
+  `earlier_run_stuck`, which takes a second at most, the next alert asks the AI again.
+- **An alert without a source address** changes nothing. It does not count, and after a
+  time-out it keeps its own reason, `no_source_address`.
 - **It holds for one replay,** in the console or on the command line. The next one asks the
   AI again.
 - **The console** shows the sentence while the replay runs and with its results. The
@@ -384,19 +400,19 @@ up.
 
 ### What Else Users See
 
-Nothing new. The template ticket appears, and the log has the usual warning. At a limit, its
-reason is `provider_error`, and its `detail` is `AnswerTimeLimit` or `TicketTimeLimit`. An
-address where nothing answers gives the client's own error, as today. For a ticket that the
-app did not ask the AI for, the reason says why: `earlier_run_stuck`, as
-`no_source_address` does today.
+Nothing new. The template ticket appears, and the log has the usual warning. If a limit ends
+a run that has started, its reason is `provider_error`, and its `detail` is
+`AnswerTimeLimit` or `TicketTimeLimit`. An address where nothing answers gives the client's
+own error, as today. For a ticket that the app did not ask the AI for, the reason says why:
+`earlier_run_stuck` or `expired_before_start`, as `no_source_address` does today.
 
 ## What Was Tried
 
 The throwaway version does what this document describes, except for the setting, the
-consumer, the replay and the reason `earlier_run_stuck`. It is not in the repository. The
-limits were short: 1 second for each step of reaching a server and for an answer, so 1 for
-a ticket with lookups off and 2 with lookups on. The stand-in server's own log showed what
-arrived. Each row was the same with all three clients, unless it says otherwise:
+consumer and the replay. It is not in the repository. The limits were short: 1 second for
+each step of reaching a server and for an answer, so 1 for a ticket with lookups off and 2
+with lookups on. The stand-in server's own log showed what arrived. Each row was the same
+with all three clients, unless it says otherwise:
 
 | Situation | Result |
 |---|---|
@@ -410,8 +426,13 @@ arrived. Each row was the same with all three clients, unless it says otherwise:
 | Lookups on: one lookup runs into its own limit, or its data is complete but late | The data is dropped. The AI is told that the lookup failed, and still answers |
 | Lookups on: a lookup's own time runs out between connecting and sending | The service gets no request. The AI is told, and still answers |
 | Lookups on: the AI's first answer asks for a lookup and is late, but the ticket has time | Template. No lookup, no second request to the AI |
-| Something blocks the thread for 4 s before the ticket starts | Template after 2 s. The ticket sends nothing, then or later |
-| Another ticket during that block | Template after 1 s, nothing sent |
+| Something blocks the thread from before the very first ticket until long after its limit, with lookups off or on | Template, 1 s after the limit, reason `expired_before_start`. The run never starts and sends nothing, then or later. The ticket after the block gets an answer |
+| The same, but the thread goes on within that second | The run does not start either. Same reason |
+| The thread goes on before the limit, and the server does not answer | Template at the limit, reason `provider_error` |
+| The block ends at a random moment around the limit, 60 times | The reason always matches whether the run had started |
+| The caller gives up right between the run's look at the clock and its start | The run starts, but sends nothing, and the reason is `provider_error` |
+| A run ends in the very moment in which the caller gives up | The reason is the time limit, or `expired_before_start` if it had not started. An earlier version logged `CancelledError` |
+| Another ticket while an earlier run is stuck in such a block | Template after 1 s, reason `earlier_run_stuck`, nothing sent |
 | Two tickets whose connections take seconds to close | Until the second one has ended as well, new tickets are the template |
 | The answer comes while the thread is blocked, and the time runs out | Template. The answer is not used |
 | A retry falls due while the thread is blocked, and the time runs out | Not sent (OpenAI, Anthropic) |
@@ -425,13 +446,12 @@ arrived. Each row was the same with all three clients, unless it says otherwise:
 
 - **Each request, as it left,** carried its limits: 5 seconds to connect, and the time left
   for everything else. That held for first attempts, for both retries and for lookups.
-- **Removing a rule** broke something every time. That was tried for 26 rules of this design,
+- **Removing a rule** broke something every time. That was tried for 32 rules of this design,
   one at a time.
 - **The repository's tests** for the agent, the command line and the stream, with F12 and
-  F11 merged in: 287 passed and eight failed. The eight call a lookup as an ordinary
-  function; written for the asynchronous ones, with the same checks, they pass. The tests for
-  the LangSmith gateway, tracing, custom headers and the number of requests passed as they
-  are.
+  F11 merged in: all passed but eight. The eight call a lookup as an ordinary function;
+  written for the asynchronous ones, with the same checks, they pass. The tests for the
+  LangSmith gateway, tracing, custom headers and the number of requests passed as they are.
 
 ## Options Considered
 
@@ -455,15 +475,30 @@ arrived. Each row was the same with all three clients, unless it says otherwise:
 
 ## Effect on Ticket Records (J4)
 
-The [ticket record](ticket_records_design.md) needs two more reasons and no new field:
+The [ticket record](ticket_records_design.md) needs three more reasons and no new field. A
+ticket has one reason at most. The app goes through this list from the top and records the
+first row that applies. Everything else, such as a refused draft, stays as the record has it.
 
-- **The app asked, and the time was up:** the outcome is `fallback`, as for any provider
-  error. The limits and a time-out while connecting count as `timed_out`, and a lookup that
-  ran into a limit as `no_answer`.
-- **The app did not ask:** the outcome is `not_asked`, which the record has for this. The
-  two reasons are new: `earlier_run_stuck`, while an earlier run has not ended, and
-  `earlier_time_out`, for the rest of a replay. These tickets do not count as requests to
-  the provider.
+| What happened | Outcome | Reason | Failure |
+|---|---|---|---|
+| 1. The alert has no source address | `not_asked` | `no_source_address` | |
+| 2. The ticket belongs to the rest of a replay, after a time-out | `not_asked` | `earlier_time_out` (new) | |
+| 3. The agent cannot be built, for example without a key or a package | `fallback` | `provider_error` | `no_key`, `not_installed` |
+| 4. An earlier run was given up and has not ended | `not_asked` | `earlier_run_stuck` (new) | |
+| 5. The time is up before the run starts | `not_asked` | `expired_before_start` (new) | |
+| 6. The run has started, and a limit ends it or the client gives up on reaching the server | `fallback` | `provider_error` | `timed_out` |
+
+- **The run's start decides between rows 5 and 6.** In the record, the AI was asked if the app
+  started a run with the provider, and the run starts with its first step in the background
+  thread. Row 5 needs no earlier run and no earlier time-out: the very first ticket can end
+  there.
+- **Row 3 counts as asked,** although no run starts there either. The provider's setup
+  failed, and that is no decision of the app. It also keeps the providers alike: without a
+  key, OpenAI's client fails right there, and Anthropic's only after the run has started
+  (tried).
+- **`not_asked`** means what the record says: no model, no failure and no lookup, and the
+  ticket does not count as a request to the provider.
+- **A lookup** that runs into a limit is recorded as `no_answer`.
 
 The list of a run's lookups no longer needs a lock, because they all run in one thread.
 
@@ -495,6 +530,17 @@ Each new test must fail on today's code, or with the rule it covers taken out.
 - **A blocked thread:** a waiting ticket, a retry, a late answer and Ctrl+C, each across
   the block and after it. Two runs that were given up: only the end of the last one lets
   new tickets start.
+- **A ticket whose time is up before its run starts.** It is the very first one, so there is
+  no earlier run and no earlier time-out. Either the caller gives up first, or the thread
+  goes on within the second after the limit; both with lookups off and on. The reason has
+  to be `expired_before_start` and not `provider_error`, and neither the AI server nor a
+  lookup service may get anything, then or after the block. Once the records exist, the
+  outcome has to be `not_asked`, with no model, failure or lookup. Three more cases, right
+  beside this one:
+  - The run starts just before the limit: `provider_error`, and `timed_out` in the record.
+  - The caller gives up between the run's look at the clock and its start: the reason has to
+    match what the run then did.
+  - The run ends while the caller gives up: the reason stays the time limit.
 - **Each request as it is sent:** its limits on the first attempt and on both retries, and
   the check before each step. If a library ever renames a step, or connects without the
   event loop's `sock_connect`, a test has to fail.
@@ -517,7 +563,9 @@ Each new test must fail on today's code, or with the rule it covers taken out.
 - **The consumer:** its allowance is longer than the ticket's limit for each provider, with
   lookups on and off, and for the largest setting.
 - **A replay:** one time-out switches the rest to the template and shows the sentence, in
-  the console and on the command line; another error does not; the next replay asks again.
+  the console and on the command line, also if the run never started; another error does
+  not; the next replay asks again. After a time-out, an alert without a source address
+  gives `no_source_address`, and the alert after it `earlier_time_out`.
 
 CI runs these on Linux. The throwaway version ran only on Windows, with both kinds of event
 loop that Python has there.
@@ -535,14 +583,14 @@ each kind, because the header that names the client changes. AbuseIPDB needs a k
 
 ## Decisions
 
-For the owner. The recommendations follow the three reviews:
+For the owner. The recommendations follow the four reviews, and the last one keeps them all:
 
 - **D1 The values.** Those in the table, for one person at a time. Before Mistral was
   measured, the plan was to raise Ollama's 300 seconds if a ticket needed more than half of
   them. The slowest took 146, just under half, so they stay. Whoever lets Ollama write
   several tickets at once should measure and use [the setting](#the-setting). A higher limit
   for everyone would only make each person wait longer when the server hangs.
-- **D2 The method.** Option F2, about 320 more lines in `src/agent.py`. Not option C, whose
+- **D2 The method.** Option F2, about 325 more lines in `src/agent.py`. Not option C, whose
   requests go on after the limit.
 - **D3 Retries.** Keep the clients' own: at most two more, only with lookups off, and only
   in the time that is left. LangChain's retry middleware ignores the wait a provider asks
